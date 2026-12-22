@@ -3,6 +3,8 @@ import type {
   FeaturedMoviesResponse,
   HomeDiscoveryResponse,
 } from '~/types/catalog'
+import { normalizeSearchQuery } from '~/composables/useHomeSearch'
+import { logoImageUrl, safeImageUrl } from '~/utils/media'
 
 interface SearchGeometry {
   top: number
@@ -17,36 +19,47 @@ const SEARCH_DOCK_DURATION_MS = 620
 const SEARCH_DOCK_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const NARROW_SEARCH_QUERY = '(max-width: 640px)'
 
-const runtimeConfig = useRuntimeConfig()
+const apiBase = useApiBase()
 const { data: featuredMovies } = await useFetch<FeaturedMoviesResponse>('/api/movies/featured', {
-  baseURL: runtimeConfig.public.apiBase as string,
+  baseURL: apiBase,
   default: () => ({ items: [] }),
 })
 
 const { data: homeDiscovery } = await useFetch<HomeDiscoveryResponse>('/api/home/discovery', {
-  baseURL: runtimeConfig.public.apiBase as string,
+  baseURL: apiBase,
   default: () => ({
     popularActors: [],
+    popularSongs: [],
     popularMovies: [],
     popularTvSeries: [],
+    popularVarietyShows: [],
+    starCategories: [],
     categories: [],
   }),
 })
 
 const backgroundMovies = computed(() =>
-  (featuredMovies.value?.items ?? []).filter(movie => Boolean(movie.backdropUrl)),
+  (featuredMovies.value?.items ?? []).filter(movie => Boolean(safeImageUrl(movie.backdropUrl))),
 )
 
 const popularActors = computed(() => homeDiscovery.value?.popularActors ?? [])
+const popularSongs = computed(() => homeDiscovery.value?.popularSongs ?? [])
 const popularMovies = computed(() => homeDiscovery.value?.popularMovies ?? [])
 const popularTvSeries = computed(() => homeDiscovery.value?.popularTvSeries ?? [])
+const popularVarietyShows = computed(() => homeDiscovery.value?.popularVarietyShows ?? [])
+const starCategories = computed(() =>
+  (homeDiscovery.value?.starCategories ?? []).filter(category => category.items.length > 0),
+)
 const discoveryCategories = computed(() =>
   (homeDiscovery.value?.categories ?? []).filter(category => category.items.length > 0),
 )
 const hasDiscoveryContent = computed(() =>
   popularActors.value.length > 0
+  || popularSongs.value.length > 0
   || popularMovies.value.length > 0
   || popularTvSeries.value.length > 0
+  || popularVarietyShows.value.length > 0
+  || starCategories.value.length > 0
   || discoveryCategories.value.length > 0,
 )
 
@@ -54,7 +67,8 @@ const BACKGROUND_ROTATION_MS = 8_000
 const BACKGROUND_FADE_MS = 1_500
 const activeBackground = ref(0)
 const leavingBackground = ref<number | null>(null)
-const searchQuery = ref('')
+const searchQuery = useHomeSearchQuery()
+const isSearchComposing = ref(false)
 const isNavbarBrandHidden = useNavbarBrandHidden()
 const searchSlotRef = ref<HTMLDivElement | null>(null)
 const searchSurfaceRef = ref<HTMLDivElement | null>(null)
@@ -68,6 +82,16 @@ let searchAnimation: Animation | null = null
 let navbarResizeObserver: ResizeObserver | null = null
 let searchTransitionId = 0
 let isMounted = false
+const preloadedLogoUrls = new Set<string>()
+const preloadedLogos: HTMLImageElement[] = []
+
+const isSearchActive = computed(() => normalizeSearchQuery(searchQuery.value).length > 0)
+const currentBackgroundIndex = computed(() =>
+  backgroundMovies.value.length > 0 ? activeBackground.value % backgroundMovies.value.length : 0,
+)
+const activeBackgroundMovie = computed(() =>
+  backgroundMovies.value[currentBackgroundIndex.value] ?? null,
+)
 
 function clearBackgroundTimers() {
   if (backgroundTimer) window.clearInterval(backgroundTimer)
@@ -92,14 +116,28 @@ function showNextBackground() {
 
 function startBackgroundRotation() {
   clearBackgroundTimers()
-  activeBackground.value = 0
+
+  const count = backgroundMovies.value.length
+  activeBackground.value = count > 0 ? currentBackgroundIndex.value : 0
   leavingBackground.value = null
 
-  if (!isMounted || backgroundMovies.value.length < 2) return
+  if (!isMounted || count < 2) return
   backgroundTimer = window.setInterval(() => {
     if (document.visibilityState !== 'visible') return
     showNextBackground()
   }, BACKGROUND_ROTATION_MS)
+}
+
+function preloadFeaturedLogos() {
+  for (const movie of backgroundMovies.value) {
+    const url = logoImageUrl(movie.logoUrl)
+    if (!url || preloadedLogoUrls.has(url)) continue
+    preloadedLogoUrls.add(url)
+    const image = new Image()
+    image.decoding = 'async'
+    image.src = url
+    preloadedLogos.push(image)
+  }
 }
 
 function rectToGeometry(rect: DOMRect): SearchGeometry {
@@ -212,7 +250,6 @@ async function undockSearch() {
 
   const transitionId = ++searchTransitionId
   const from = rectToGeometry(element.getBoundingClientRect())
-  const target = rectToGeometry(slot.getBoundingClientRect())
   searchAnimation?.cancel()
   searchAnimation = null
 
@@ -223,6 +260,7 @@ async function undockSearch() {
   await nextTick()
   if (transitionId !== searchTransitionId) return
 
+  const target = rectToGeometry(slot.getBoundingClientRect())
   const animation = animateSearchSurface(from, target)
   if (!animation) {
     isSearchFixed.value = false
@@ -258,6 +296,27 @@ function observeNavbar() {
 
 function clearSearch() {
   searchQuery.value = ''
+  isSearchComposing.value = false
+}
+
+function handleCompositionStart() {
+  isSearchComposing.value = true
+}
+
+function handleCompositionEnd() {
+  isSearchComposing.value = false
+}
+
+function handleSearchSubmit() {
+  if (!isSearchActive.value) return
+  if (!isSearchDocked.value) void dockSearch()
+  void nextTick(() => {
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    document.getElementById('search-results-region')?.scrollIntoView({
+      block: 'start',
+      behavior: reducedMotion ? 'auto' : 'smooth',
+    })
+  })
 }
 
 const searchGlassRadius = computed(() => {
@@ -266,7 +325,7 @@ const searchGlassRadius = computed(() => {
 })
 
 watch(
-  () => searchQuery.value.trim().length > 0,
+  isSearchActive,
   (hasQuery) => {
     if (!isMounted) return
     if (hasQuery) {
@@ -278,17 +337,36 @@ watch(
   { flush: 'post' },
 )
 
+watch(
+  isSearchActive,
+  (hasQuery) => {
+    if (!isMounted) return
+    if (hasQuery) {
+      clearBackgroundTimers()
+      leavingBackground.value = null
+    } else {
+      startBackgroundRotation()
+    }
+  },
+  { flush: 'post' },
+)
+
 onMounted(() => {
   isMounted = true
   startBackgroundRotation()
+  preloadFeaturedLogos()
   window.addEventListener('resize', updateDockPosition)
-  void nextTick(observeNavbar)
+  void nextTick(() => {
+    observeNavbar()
+    if (isSearchActive.value) void dockSearch()
+  })
 })
 
 watch(
   () => backgroundMovies.value.map(movie => movie.id).join(','),
   () => {
-    if (isMounted) startBackgroundRotation()
+    if (isMounted && !isSearchActive.value) startBackgroundRotation()
+    if (isMounted) preloadFeaturedLogos()
   },
 )
 
@@ -301,6 +379,8 @@ onBeforeUnmount(() => {
   searchAnimation?.cancel()
   searchAnimation = null
   isNavbarBrandHidden.value = false
+  preloadedLogoUrls.clear()
+  preloadedLogos.length = 0
 })
 
 useSeoMeta({
@@ -310,19 +390,22 @@ useSeoMeta({
 </script>
 
 <template>
-  <div class="relative min-h-screen">
+  <div
+    class="home-page relative min-h-screen"
+    :class="{ 'is-search-active': isSearchActive }"
+  >
     <div
-      class="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-black"
+      class="home-backdrop pointer-events-none fixed inset-0 z-0 overflow-hidden bg-black"
       aria-hidden="true"
     >
       <img
         v-for="(movie, index) in backgroundMovies"
         :key="movie.id"
-        :src="movie.backdropUrl"
+        :src="safeImageUrl(movie.backdropUrl)"
         alt=""
         class="background-slide"
         :class="{
-          'is-active': index === activeBackground,
+          'is-active': index === currentBackgroundIndex,
           'is-leaving': index === leavingBackground,
         }"
         loading="eager"
@@ -335,23 +418,19 @@ useSeoMeta({
     </div>
 
     <main class="relative z-10 min-h-screen text-default">
-      <section class="hero-stage px-5 sm:px-8">
+      <section
+        class="hero-stage px-5 sm:px-8"
+        :class="{ 'is-searching': isSearchDocked }"
+      >
         <div class="hero-content">
-          <p class="hero-content__eyebrow">
-            <UIcon
-              name="i-mdi-movie-open-outline"
-              class="hero-content__eyebrow-icon"
-              aria-hidden="true"
-            />
-            <span>FILM · TV · IDOLS</span>
-          </p>
-
-          <h1 class="hero-content__title">
-            Idol Finder
-          </h1>
-          <p class="hero-content__description">
-            搜索影视剧、角色与演员，快速找到你关心的偶像资料。
-          </p>
+          <template v-if="!isSearchDocked">
+            <h1 class="hero-content__title">
+              Idol Finder
+            </h1>
+            <p class="hero-content__description">
+              搜索影视剧、角色与演员，快速找到你关心的偶像资料。
+            </p>
+          </template>
 
           <div ref="searchSlotRef" class="hero-search">
             <div
@@ -376,7 +455,7 @@ useSeoMeta({
                 <form
                   class="search-form"
                   role="search"
-                  @submit.prevent
+                  @submit.prevent="handleSearchSubmit"
                 >
                   <UIcon
                     name="i-mdi-movie-search-outline"
@@ -384,7 +463,7 @@ useSeoMeta({
                     aria-hidden="true"
                   />
                   <label class="search-form__label" for="hero-search-input">
-                    搜索影视剧信息
+                    搜索影视、歌曲、演员或角色
                   </label>
                   <input
                     id="hero-search-input"
@@ -392,15 +471,17 @@ useSeoMeta({
                     type="search"
                     name="q"
                     class="search-form__input"
-                    placeholder="输入影视剧名称、演员或角色，例如：复仇者联盟"
+                    placeholder="搜索影视剧、歌曲、演员或角色，例如：灭霸"
                     autocomplete="off"
                     enterkeyhint="search"
-                    @keydown.esc="clearSearch"
+                    @compositionstart="handleCompositionStart"
+                    @compositionend="handleCompositionEnd"
+                    @keydown.esc.prevent="clearSearch"
                   >
                   <button
                     type="submit"
                     class="search-form__submit"
-                    aria-label="搜索影视剧信息"
+                    aria-label="搜索"
                   >
                     <UIcon
                       name="i-mdi-magnify"
@@ -415,27 +496,28 @@ useSeoMeta({
         </div>
       </section>
 
+      <BackdropShowcase
+        v-if="!isSearchActive && activeBackgroundMovie"
+        :movie="activeBackgroundMovie"
+      />
+
+      <div
+        v-if="isSearchActive"
+        id="search-results-region"
+        class="search-results-stage"
+      >
+        <SearchResults
+          :query="searchQuery"
+          :composing="isSearchComposing"
+        />
+      </div>
+
       <section
-        v-if="hasDiscoveryContent"
+        v-if="!isSearchActive && hasDiscoveryContent"
         class="discovery"
-        aria-labelledby="discovery-heading"
+        aria-label="内容发现"
       >
         <div class="discovery__inner">
-          <header class="discovery__lead">
-            <div>
-              <p class="discovery__kicker">
-                <UIcon name="i-mdi-compass-outline" aria-hidden="true" />
-                <span>EXPLORE</span>
-              </p>
-              <h2 id="discovery-heading" class="discovery__title">
-                发现更多
-              </h2>
-            </div>
-            <p class="discovery__note">
-              从人气演员到多元类型，横向探索更多银幕作品。
-            </p>
-          </header>
-
           <div class="discovery__rails">
             <DiscoveryRail
               v-if="popularActors.length > 0"
@@ -449,6 +531,21 @@ useSeoMeta({
                 :key="actor.id"
                 :actor="actor"
                 :rank="index + 1"
+              />
+            </DiscoveryRail>
+
+            <DiscoveryRail
+              v-for="category in starCategories"
+              :key="category.key"
+              :rail-id="category.key"
+              :title="category.title"
+              :meta="`${category.items.length} 位`"
+              :item-count="category.items.length"
+            >
+              <ActorDiscoveryCard
+                v-for="actor in category.items"
+                :key="actor.id"
+                :actor="actor"
               />
             </DiscoveryRail>
 
@@ -481,6 +578,34 @@ useSeoMeta({
             </DiscoveryRail>
 
             <DiscoveryRail
+              v-if="popularVarietyShows.length > 0"
+              rail-id="popular-variety-shows"
+              title="热门综艺"
+              :meta="`${popularVarietyShows.length} 部`"
+              :item-count="popularVarietyShows.length"
+            >
+              <MovieDiscoveryCard
+                v-for="movie in popularVarietyShows"
+                :key="movie.id"
+                :movie="movie"
+              />
+            </DiscoveryRail>
+
+            <DiscoveryRail
+              v-if="popularSongs.length > 0"
+              rail-id="popular-songs"
+              title="热门歌曲"
+              :meta="`${popularSongs.length} 首`"
+              :item-count="popularSongs.length"
+            >
+              <SongDiscoveryCard
+                v-for="song in popularSongs"
+                :key="song.id"
+                :song="song"
+              />
+            </DiscoveryRail>
+
+            <DiscoveryRail
               v-for="category in discoveryCategories"
               :key="category.key"
               :rail-id="category.key"
@@ -502,6 +627,21 @@ useSeoMeta({
 </template>
 
 <style scoped>
+.home-page {
+  background: #000;
+}
+
+.home-backdrop {
+  transition:
+    opacity 420ms ease,
+    filter 420ms ease;
+}
+
+.home-page.is-search-active .home-backdrop {
+  opacity: 0.14;
+  filter: saturate(0.72);
+}
+
 .background-slide {
   position: absolute;
   inset: 0;
@@ -531,32 +671,25 @@ useSeoMeta({
   padding-bottom: clamp(28px, 4vh, 48px);
 }
 
+.hero-stage.is-searching {
+  min-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.hero-stage.is-searching .hero-search {
+  height: 0;
+  margin-top: 0;
+}
+
 .hero-content {
   width: 100%;
   max-width: 720px;
   text-align: center;
 }
 
-.hero-content__eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  color: rgb(236 243 255 / 76%);
-  font-family: var(--font-display), var(--font-sans);
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.2em;
-  text-shadow: 0 2px 14px rgb(0 0 0 / 45%);
-}
-
-.hero-content__eyebrow-icon {
-  color: rgb(255 255 255 / 88%);
-  font-size: 18px;
-}
-
 .hero-content__title {
-  margin: 16px 0 0;
+  margin: 0;
   color: #fff;
   font-family: var(--font-display), var(--font-sans);
   font-size: clamp(44px, 8vw, 76px);
@@ -573,6 +706,7 @@ useSeoMeta({
   font-size: 16px;
   line-height: 1.7;
   text-shadow: 0 2px 18px rgb(0 0 0 / 55%);
+  text-wrap: balance;
 }
 
 .hero-search {
@@ -740,14 +874,27 @@ useSeoMeta({
   font-size: 20px;
 }
 
+.search-results-stage {
+  position: relative;
+  width: 100%;
+  min-height: 100vh;
+  background: linear-gradient(
+    180deg,
+    rgb(0 0 0 / 34%) 0%,
+    rgb(0 0 0 / 78%) 180px,
+    rgb(0 0 0 / 96%) 360px,
+    #000 580px
+  );
+}
+
 .discovery {
   position: relative;
-  padding: clamp(62px, 6vw, 88px) 0 clamp(76px, 8vw, 112px);
+  padding: clamp(8px, 1.6vw, 24px) 0 clamp(76px, 8vw, 112px);
   background: linear-gradient(
     180deg,
     rgb(0 0 0 / 0%) 0%,
-    rgb(0 0 0 / 52%) 76px,
-    rgb(0 0 0 / 86%) 188px,
+    rgb(0 0 0 / 58%) 48px,
+    rgb(0 0 0 / 90%) 168px,
     #000 320px
   );
 }
@@ -757,48 +904,6 @@ useSeoMeta({
   max-width: 1500px;
   margin: 0 auto;
   padding: 0 clamp(20px, 4vw, 56px);
-}
-
-.discovery__lead {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 28px;
-  margin-bottom: clamp(26px, 3vw, 40px);
-}
-
-.discovery__kicker {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin: 0;
-  color: rgb(226 236 248 / 52%);
-  font-family: var(--font-display), var(--font-sans);
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.2em;
-  line-height: 1;
-}
-
-.discovery__title {
-  margin: 9px 0 0;
-  color: #fff;
-  font-family: var(--font-display), var(--font-sans);
-  font-size: clamp(28px, 3.4vw, 44px);
-  font-variation-settings: "wght" 740;
-  font-weight: 740;
-  line-height: 1.02;
-  letter-spacing: -0.045em;
-  text-shadow: 0 4px 24px rgb(0 0 0 / 46%);
-}
-
-.discovery__note {
-  max-width: 420px;
-  margin: 0 0 3px;
-  color: rgb(232 239 248 / 54%);
-  font-size: 13px;
-  line-height: 1.7;
-  text-align: right;
 }
 
 .discovery__rails {
@@ -821,6 +926,11 @@ useSeoMeta({
   .hero-stage {
     padding-top: clamp(118px, 17vh, 156px);
     padding-bottom: 24px;
+  }
+
+  .hero-stage.is-searching {
+    padding-top: 0;
+    padding-bottom: 0;
   }
 
   .hero-content__description {
@@ -850,30 +960,15 @@ useSeoMeta({
   }
 
   .discovery {
-    padding-top: 54px;
+    padding-top: 8px;
     padding-bottom: 72px;
     background: linear-gradient(
       180deg,
       rgb(0 0 0 / 0%) 0%,
-      rgb(0 0 0 / 62%) 58px,
-      rgb(0 0 0 / 90%) 160px,
+      rgb(0 0 0 / 62%) 42px,
+      rgb(0 0 0 / 90%) 148px,
       #000 260px
     );
-  }
-
-  .discovery__lead {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 10px;
-    margin-bottom: 24px;
-  }
-
-  .discovery__note {
-    max-width: 310px;
-    margin: 0;
-    font-size: 12px;
-    line-height: 1.6;
-    text-align: left;
   }
 
   .discovery__rails {
@@ -905,6 +1000,10 @@ useSeoMeta({
   .background-slide {
     transform: none;
     transition-duration: 300ms;
+  }
+
+  .home-backdrop {
+    transition: none;
   }
 
   .background-slide.is-active,

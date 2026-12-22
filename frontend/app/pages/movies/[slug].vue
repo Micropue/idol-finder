@@ -1,36 +1,34 @@
 <script setup lang="ts">
 import type { MovieDetail } from '~/types/catalog'
 import {
+  formatDurationSeconds,
   formatFullDate,
-  formatMediaEyebrow,
   formatMediaType,
-  formatResourceType,
   formatRuntime,
   formatScore,
   imagePlaceholderUrl,
   moviePathBySlug,
-  safeExternalUrl,
-  safeDecodeRouteParam,
+  safeImageUrl,
   truncateText,
 } from '~/utils/media'
+import { hasSafePlatformLink } from '~/utils/platforms'
 
 definePageMeta({
   key: route => route.fullPath,
 })
 
 const route = useRoute()
-const runtimeConfig = useRuntimeConfig()
+const apiBase = useApiBase()
 
 const requestedSlug = computed(() => {
   const raw = route.params.slug
-  const value = Array.isArray(raw) ? raw[0] : raw
-  return safeDecodeRouteParam(value ?? '')
+  return Array.isArray(raw) ? (raw[0] ?? '') : (raw ?? '')
 })
 
 const { data, error } = await useFetch<MovieDetail>(
   () => `/api/movies/${encodeURIComponent(requestedSlug.value)}`,
   {
-    baseURL: runtimeConfig.public.apiBase as string,
+    baseURL: apiBase,
     key: `movie-detail-${requestedSlug.value}`,
   },
 )
@@ -40,7 +38,7 @@ if (error.value || !data.value) {
   const statusCode = responseStatus === 400 || responseStatus === 404 ? 404 : 500
   throw createError({
     statusCode,
-    statusMessage: statusCode === 404 ? '未找到这部电影' : '电影资料加载失败',
+    statusMessage: statusCode === 404 ? '未找到这部作品' : '作品资料加载失败',
     fatal: true,
   })
 }
@@ -55,9 +53,12 @@ const posterFailed = ref(false)
 const posterLoaded = ref(false)
 const posterPlaceholderFailed = ref(false)
 const posterImage = ref<HTMLImageElement | null>(null)
-const posterPlaceholderUrl = computed(() => imagePlaceholderUrl(movie.posterUrl))
+const safePosterUrl = computed(() => safeImageUrl(movie.posterUrl))
+const safeBackdropUrl = computed(() => safeImageUrl(movie.backdropUrl))
+const safeOgImage = computed(() => safePosterUrl.value || safeBackdropUrl.value)
+const posterPlaceholderUrl = computed(() => imagePlaceholderUrl(safePosterUrl.value))
 watch(
-  () => movie.posterUrl,
+  safePosterUrl,
   () => {
     posterFailed.value = false
     posterLoaded.value = false
@@ -78,10 +79,7 @@ const genres = (movie.genres ?? []).filter(genre => genre.name)
 const cast = (movie.cast ?? []).filter(person => person.slug)
 const relatedMovies = (movie.relatedMovies ?? []).filter(item => item.slug)
 const ratings = (movie.ratings ?? []).filter(rating => rating.sourceName)
-const viewingSources = (movie.viewingSources ?? []).flatMap((source) => {
-  const href = safeExternalUrl(source.watchUrl)
-  return href ? [{ ...source, href }] : []
-})
+const viewingSources = (movie.viewingSources ?? []).filter(hasSafePlatformLink)
 
 const heroFacts = [
   movie.releaseYear ? `${movie.releaseYear}` : '',
@@ -91,8 +89,10 @@ const heroFacts = [
 ].filter(Boolean)
 
 const archiveRows = [
-  { label: '上映日期', value: releaseDateLabel },
+  { label: movie.mediaType === 'MUSIC' ? '发行日期' : '上映日期', value: releaseDateLabel },
   { label: '片长', value: runtimeLabel },
+  { label: '专辑', value: movie.albumName ?? '' },
+  { label: '时长', value: formatDurationSeconds(movie.durationSeconds) },
   { label: '国家 / 地区', value: movie.countryRegion ?? '' },
   { label: '语言', value: movie.language ?? '' },
   { label: '导演', value: movie.directors.join('、') },
@@ -102,21 +102,28 @@ const archiveRows = [
 
 const metaTitle = movie.releaseYear ? `${movie.title} (${movie.releaseYear})` : movie.title
 const metaDescription = truncateText(movie.synopsis, 150)
-  || `${movie.title}的电影详情、主创阵容与相关作品。`
+  || `${movie.title}的${formatMediaType(movie.mediaType)}详情、主创阵容与相关作品。`
+const metaOgType = movie.mediaType === 'TV_SERIES'
+  ? 'video.tv_show'
+  : movie.mediaType === 'MUSIC'
+    ? 'music.song'
+    : movie.mediaType === 'VARIETY'
+      ? 'video.tv_show'
+      : 'video.movie'
 
 useSeoMeta({
   title: `${metaTitle} · Idol Finder`,
   description: metaDescription,
   ogTitle: `${metaTitle} · Idol Finder`,
   ogDescription: metaDescription,
-  ogType: 'video.movie',
-  ogImage: movie.posterUrl || movie.backdropUrl || '',
+  ogType: metaOgType,
+  ogImage: safeOgImage.value || undefined,
 })
 </script>
 
 <template>
   <div class="detail-page">
-    <DetailBackdrop :src="movie.backdropUrl" variant="movie" />
+    <DetailBackdrop :src="safeBackdropUrl" variant="movie" />
 
     <main class="detail-main">
       <div class="detail-shell">
@@ -145,10 +152,10 @@ useSeoMeta({
               @error="posterPlaceholderFailed = true"
             >
             <img
-              v-if="movie.posterUrl && !posterFailed"
+              v-if="safePosterUrl && !posterFailed"
               ref="posterImage"
-              :src="movie.posterUrl"
-              :alt="`《${movie.title}》电影海报`"
+              :src="safePosterUrl"
+              :alt="`《${movie.title}》${formatMediaType(movie.mediaType)}海报`"
               class="movie-poster__image"
               :class="{ 'is-loaded': posterLoaded }"
               width="500"
@@ -166,11 +173,6 @@ useSeoMeta({
           </div>
 
           <div class="movie-hero__content">
-            <p class="detail-eyebrow">
-              <UIcon name="i-mdi-movie-open-star-outline" aria-hidden="true" />
-              <span>{{ formatMediaEyebrow(movie.mediaType) }}</span>
-            </p>
-
             <h1 class="detail-title">
               {{ movie.title }}
             </h1>
@@ -204,11 +206,8 @@ useSeoMeta({
         >
           <header class="detail-section__header">
             <div>
-              <p class="detail-eyebrow">
-                <span>Dossier</span>
-              </p>
               <h2 id="movie-archive-title" class="detail-section__title">
-                影片档案
+                作品档案
               </h2>
             </div>
             <span class="detail-section__meta">{{ formatMediaType(movie.mediaType) }}资料</span>
@@ -234,9 +233,6 @@ useSeoMeta({
         >
           <header class="detail-section__header">
             <div>
-              <p class="detail-eyebrow">
-                <span>Ratings</span>
-              </p>
               <h2 id="movie-ratings-title" class="detail-section__title">
                 评分口碑
               </h2>
@@ -274,40 +270,20 @@ useSeoMeta({
         >
           <header class="detail-section__header">
             <div>
-              <p class="detail-eyebrow">
-                <span>Where to Watch</span>
-              </p>
               <h2 id="movie-sources-title" class="detail-section__title">
-                合法观看渠道
+                观看渠道
               </h2>
             </div>
             <span class="detail-section__meta">{{ viewingSources.length }} 个入口</span>
           </header>
 
           <div class="source-grid">
-            <a
+            <PlatformButton
               v-for="source in viewingSources"
-              :key="`${source.platformName}-${source.resourceType}-${source.region}`"
-              :href="source.href"
-              class="source-card"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <span class="source-card__icon" aria-hidden="true">
-                <UIcon name="i-mdi-play-circle-outline" />
-              </span>
-              <span class="source-card__body">
-                <span class="source-card__platform">{{ source.platformName }}</span>
-                <span class="source-card__meta">
-                  {{ formatResourceType(source.resourceType) }} · {{ source.region }}
-                </span>
-              </span>
-              <UIcon
-                name="i-mdi-open-in-new"
-                class="source-card__arrow"
-                aria-hidden="true"
-              />
-            </a>
+              :key="`${source.platformKey}-${source.resourceType}-${source.region}`"
+              :source="source"
+              :media-title="movie.title"
+            />
           </div>
         </section>
 
@@ -318,11 +294,8 @@ useSeoMeta({
         >
           <header class="detail-section__header">
             <div>
-              <p class="detail-eyebrow">
-                <span>Cast</span>
-              </p>
               <h2 id="movie-cast-title" class="detail-section__title">
-                演员阵容
+                {{ movie.mediaType === 'MUSIC' ? '歌手阵容' : '演员阵容' }}
               </h2>
             </div>
             <span class="detail-section__meta">{{ cast.length }} 位演职人员</span>
@@ -333,6 +306,7 @@ useSeoMeta({
               v-for="person in cast"
               :key="person.id"
               :person="person"
+              :subtitle="person.characterName ? `饰 ${person.characterName}` : undefined"
             />
           </div>
         </section>
@@ -344,9 +318,6 @@ useSeoMeta({
         >
           <header class="detail-section__header">
             <div>
-              <p class="detail-eyebrow">
-                <span>More Like This</span>
-              </p>
               <h2 id="movie-related-title" class="detail-section__title">
                 同类型推荐
               </h2>
@@ -528,22 +499,8 @@ useSeoMeta({
   padding-top: clamp(2px, 0.8vw, 12px);
 }
 
-.detail-eyebrow {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin: 0;
-  color: rgb(226 236 248 / 56%);
-  font-family: var(--font-display), var(--font-sans);
-  font-size: 10px;
-  font-weight: 650;
-  line-height: 1.2;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-}
-
 .detail-title {
-  margin: 14px 0 0;
+  margin: 0;
   color: #fff;
   font-family: var(--font-display), var(--font-sans);
   font-size: clamp(40px, 5.6vw, 72px);
@@ -630,7 +587,7 @@ useSeoMeta({
 }
 
 .detail-section__title {
-  margin: 6px 0 0;
+  margin: 0;
   color: #fff;
   font-family: var(--font-display), var(--font-sans);
   font-size: clamp(23px, 2.3vw, 32px);
@@ -699,8 +656,7 @@ useSeoMeta({
   gap: 12px;
 }
 
-.rating-card,
-.source-card {
+.rating-card {
   border: 1px solid rgb(255 255 255 / 11%);
   border-radius: 18px;
   background:
@@ -762,85 +718,6 @@ useSeoMeta({
   font-size: 11px;
 }
 
-.source-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-  padding: 14px 15px;
-  outline: none;
-  color: inherit;
-  text-decoration: none;
-  transition:
-    border-color 180ms ease,
-    background-color 180ms ease,
-    transform 180ms ease;
-}
-
-.source-card:hover {
-  border-color: rgb(255 255 255 / 25%);
-  background:
-    linear-gradient(145deg, rgb(255 255 255 / 11%), rgb(9 11 15 / 62%) 62%),
-    #090b0f;
-  transform: translateY(-2px);
-}
-
-.source-card:focus-visible {
-  outline: 2px solid rgb(215 235 255 / 86%);
-  outline-offset: 3px;
-}
-
-.source-card__icon {
-  display: grid;
-  flex: none;
-  width: 36px;
-  height: 36px;
-  place-items: center;
-  border: 1px solid rgb(255 255 255 / 12%);
-  border-radius: 999px;
-  background: rgb(255 255 255 / 8%);
-  color: rgb(255 255 255 / 86%);
-  font-size: 20px;
-}
-
-.source-card__body {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.source-card__platform {
-  overflow: hidden;
-  color: rgb(247 250 255 / 92%);
-  font-size: 13px;
-  font-weight: 610;
-  line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.source-card__meta {
-  overflow: hidden;
-  color: rgb(232 239 248 / 48%);
-  font-size: 11px;
-  line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.source-card__arrow {
-  flex: none;
-  color: rgb(255 255 255 / 42%);
-  font-size: 16px;
-  transition: color 180ms ease;
-}
-
-.source-card:hover .source-card__arrow {
-  color: #fff;
-}
-
 .detail-rail {
   display: flex;
   gap: clamp(12px, 1.25vw, 18px);
@@ -875,9 +752,6 @@ useSeoMeta({
     grid-template-columns: 1fr;
   }
 
-  .detail-eyebrow {
-    justify-content: flex-start;
-  }
 }
 
 @media (max-width: 640px) {
@@ -926,8 +800,7 @@ useSeoMeta({
     grid-template-columns: 1fr;
   }
 
-  .rating-card,
-  .source-card {
+  .rating-card {
     border-radius: 16px;
   }
 }
@@ -945,13 +818,5 @@ useSeoMeta({
     transition: none;
   }
 
-  .source-card,
-  .source-card__arrow {
-    transition: none;
-  }
-
-  .source-card:hover {
-    transform: none;
-  }
 }
 </style>

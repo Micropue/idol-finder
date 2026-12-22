@@ -6,7 +6,7 @@ import {
   formatFullDate,
   formatGender,
   imagePlaceholderUrl,
-  safeDecodeRouteParam,
+  safeImageUrl,
   truncateText,
 } from '~/utils/media'
 
@@ -15,18 +15,17 @@ definePageMeta({
 })
 
 const route = useRoute()
-const runtimeConfig = useRuntimeConfig()
+const apiBase = useApiBase()
 
 const requestedSlug = computed(() => {
   const raw = route.params.slug
-  const value = Array.isArray(raw) ? raw[0] : raw
-  return safeDecodeRouteParam(value ?? '')
+  return Array.isArray(raw) ? (raw[0] ?? '') : (raw ?? '')
 })
 
 const { data, error } = await useFetch<ActorDetail>(
   () => `/api/actors/${encodeURIComponent(requestedSlug.value)}`,
   {
-    baseURL: runtimeConfig.public.apiBase as string,
+    baseURL: apiBase,
     key: `actor-detail-${requestedSlug.value}`,
   },
 )
@@ -51,9 +50,10 @@ const photoFailed = ref(false)
 const photoLoaded = ref(false)
 const photoPlaceholderFailed = ref(false)
 const photoImage = ref<HTMLImageElement | null>(null)
-const photoPlaceholderUrl = computed(() => imagePlaceholderUrl(actor.photoUrl))
+const safePhotoUrl = computed(() => safeImageUrl(actor.photoUrl))
+const photoPlaceholderUrl = computed(() => imagePlaceholderUrl(safePhotoUrl.value))
 watch(
-  () => actor.photoUrl,
+  safePhotoUrl,
   () => {
     photoFailed.value = false
     photoLoaded.value = false
@@ -70,10 +70,9 @@ onMounted(() => {
 
 const occupations = (actor.occupations ?? []).filter(Boolean)
 const movies = (actor.movies ?? []).filter(movie => movie.slug)
-const coActors = (actor.coActors ?? []).filter(person => person.slug)
 
 const profileFacts = [
-  actor.movieCount > 0 ? `已收录 ${actor.movieCount} 部作品` : '',
+  actor.movieCount > 0 ? `已收录 ${actor.movieCount} 项作品` : '',
   actor.knownFor ? `代表作《${actor.knownFor}》` : '',
   actor.birthDate ? `出生于 ${formatFullDate(actor.birthDate)}` : '',
   actor.countryRegion ?? '',
@@ -84,7 +83,7 @@ const biography = actor.biography?.trim() ?? ''
 
 const metaTitle = actor.originalName ? `${actor.name} ${actor.originalName}` : actor.name
 const metaDescription = truncateText(actor.biography, 150)
-  || `${actor.name}的演员资料、参演作品与合作演员。`
+  || `${actor.name}的演艺资料与代表作品。`
 
 useSeoMeta({
   title: `${actor.name} · 演员资料 · Idol Finder`,
@@ -92,13 +91,13 @@ useSeoMeta({
   ogTitle: `${metaTitle} · Idol Finder`,
   ogDescription: metaDescription,
   ogType: 'profile',
-  ogImage: actor.photoUrl || '',
+  ogImage: safePhotoUrl.value || undefined,
 })
 </script>
 
 <template>
   <div class="detail-page">
-    <DetailBackdrop :src="actor.photoUrl" variant="actor" />
+    <DetailBackdrop :src="safePhotoUrl" variant="actor" />
 
     <main class="detail-main">
       <div class="detail-shell">
@@ -127,9 +126,9 @@ useSeoMeta({
               @error="photoPlaceholderFailed = true"
             >
             <img
-              v-if="actor.photoUrl && !photoFailed"
+              v-if="safePhotoUrl && !photoFailed"
               ref="photoImage"
-              :src="actor.photoUrl"
+              :src="safePhotoUrl"
               :alt="`${actor.name}的照片`"
               class="actor-portrait__image"
               :class="{ 'is-loaded': photoLoaded }"
@@ -148,11 +147,6 @@ useSeoMeta({
           </div>
 
           <div class="actor-hero__content">
-            <p class="detail-eyebrow">
-              <UIcon name="i-mdi-account-star-outline" aria-hidden="true" />
-              <span>People · Actor Preview</span>
-            </p>
-
             <h1 class="detail-title">
               {{ actor.name }}
             </h1>
@@ -187,14 +181,11 @@ useSeoMeta({
         >
           <header class="detail-section__header">
             <div>
-              <p class="detail-eyebrow">
-                <span>Filmography</span>
-              </p>
               <h2 id="actor-works-title" class="detail-section__title">
-                参演作品
+                作品
               </h2>
             </div>
-            <span class="detail-section__meta">{{ movies.length }} 部作品</span>
+            <span class="detail-section__meta">{{ movies.length }} 项作品</span>
           </header>
 
           <div class="works-grid">
@@ -202,33 +193,7 @@ useSeoMeta({
               v-for="movie in movies"
               :key="movie.id"
               :movie="movie"
-            />
-          </div>
-        </section>
-
-        <section
-          v-if="coActors.length"
-          class="detail-section"
-          aria-labelledby="actor-coactors-title"
-        >
-          <header class="detail-section__header">
-            <div>
-              <p class="detail-eyebrow">
-                <span>Collaborations</span>
-              </p>
-              <h2 id="actor-coactors-title" class="detail-section__title">
-                合作演员
-              </h2>
-            </div>
-            <span class="detail-section__meta">{{ coActors.length }} 位</span>
-          </header>
-
-          <div class="detail-rail">
-            <PersonDiscoveryCard
-              v-for="person in coActors"
-              :key="person.id"
-              :person="person"
-              :badge="`合作 ${person.sharedMovieCount} 部`"
+              :role-name="movie.characterName"
             />
           </div>
         </section>
@@ -403,22 +368,8 @@ useSeoMeta({
   padding-top: clamp(2px, 0.8vw, 12px);
 }
 
-.detail-eyebrow {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin: 0;
-  color: rgb(226 236 248 / 56%);
-  font-family: var(--font-display), var(--font-sans);
-  font-size: 10px;
-  font-weight: 650;
-  line-height: 1.2;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-}
-
 .detail-title {
-  margin: 14px 0 0;
+  margin: 0;
   color: #fff;
   font-family: var(--font-display), var(--font-sans);
   font-size: clamp(40px, 5.4vw, 70px);
@@ -505,7 +456,7 @@ useSeoMeta({
 }
 
 .detail-section__title {
-  margin: 6px 0 0;
+  margin: 0;
   color: #fff;
   font-family: var(--font-display), var(--font-sans);
   font-size: clamp(23px, 2.3vw, 32px);
@@ -531,24 +482,6 @@ useSeoMeta({
   flex-wrap: wrap;
   gap: clamp(18px, 2vw, 28px) clamp(14px, 1.6vw, 20px);
   padding: 4px 2px 10px;
-}
-
-.detail-rail {
-  display: flex;
-  gap: clamp(12px, 1.25vw, 18px);
-  margin-inline: -2px;
-  padding: 4px 2px 14px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-inline: contain;
-  scroll-padding-inline: 2px;
-  scroll-snap-type: x proximity;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-}
-
-.detail-rail::-webkit-scrollbar {
-  display: none;
 }
 
 @media (max-width: 820px) {

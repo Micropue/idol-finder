@@ -1,4 +1,7 @@
-export type MediaType = 'MOVIE' | 'TV_SERIES' | 'OTHER';
+export type MediaType = 'MOVIE' | 'TV_SERIES' | 'VARIETY' | 'MUSIC' | 'OTHER';
+
+export type SearchType = MediaType | 'ACTOR' | 'CHARACTER';
+export type SearchScope = 'ALL' | SearchType;
 
 export interface MovieCardSummary {
   id: number;
@@ -12,10 +15,13 @@ export interface MovieCardSummary {
 
 export interface FeaturedMovieSummary {
   id: number;
-  slug?: string;
+  slug: string;
   title: string;
   originalTitle: string | null;
   backdropUrl: string;
+  logoUrl: string | null;
+  releaseYear: number | null;
+  viewingSources: ViewingSource[];
 }
 
 export interface PopularActorSummary {
@@ -39,9 +45,34 @@ export interface FeaturedMoviesResponse {
 
 export interface HomeDiscoveryResponse {
   popularActors: PopularActorSummary[];
+  popularSongs: SongCardSummary[];
   popularMovies: MovieCardSummary[];
   popularTvSeries: MovieCardSummary[];
+  popularVarietyShows: MovieCardSummary[];
+  starCategories: StarCategory[];
   categories: HomeCategory[];
+}
+
+export interface SongArtistSummary {
+  id: number;
+  slug: string;
+  name: string;
+}
+
+export interface SongCardSummary {
+  id: number;
+  slug: string;
+  title: string;
+  posterUrl: string | null;
+  releaseYear: number | null;
+  albumName: string | null;
+  artists: SongArtistSummary[];
+}
+
+export interface StarCategory {
+  key: string;
+  title: string;
+  items: PopularActorSummary[];
 }
 
 export interface MovieGenre {
@@ -58,6 +89,7 @@ export interface MovieRating {
 
 export interface ViewingSource {
   platformName: string;
+  platformKey: string;
   watchUrl: string;
   resourceType: string;
   region: string;
@@ -71,20 +103,13 @@ export interface MovieCastMember {
   photoUrl: string | null;
   billingOrder: number;
   isRepresentative: boolean;
+  characterName: string | null;
 }
 
 export interface ActorFilmographyItem extends MovieCardSummary {
   isRepresentative: boolean;
   billingOrder: number;
-}
-
-export interface ActorCollaborator {
-  id: number;
-  slug: string;
-  name: string;
-  originalName: string | null;
-  photoUrl: string | null;
-  sharedMovieCount: number;
+  characterName: string | null;
 }
 
 export interface MovieDetail {
@@ -95,10 +120,13 @@ export interface MovieDetail {
   mediaType: MediaType | string;
   posterUrl: string | null;
   backdropUrl: string | null;
+  logoUrl: string | null;
   synopsis: string | null;
   releaseDate: string | null;
   releaseYear: number | null;
   runtimeMinutes: number | null;
+  durationSeconds: number | null;
+  albumName: string | null;
   countryRegion: string | null;
   language: string | null;
   directors: string[];
@@ -125,5 +153,33 @@ export interface ActorDetail {
   knownFor: string | null;
   movieCount: number;
   movies: ActorFilmographyItem[];
-  coActors: ActorCollaborator[];
+}
+
+export interface SearchItem {
+  type: SearchType | string;
+  id: number;
+  slug: string;
+  title: string;
+  originalTitle: string | null;
+  imageUrl: string | null;
+  releaseYear: number | null;
+  subtitle: string | null;
+  albumName: string | null;
+  artists: SongArtistSummary[];
+  movieId: number | null;
+  movieSlug: string | null;
+  movieTitle: string | null;
+  actorId: number | null;
+  actorSlug: string | null;
+  actorName: string | null;
+  characterName: string | null;
+}
+
+export interface SearchResponse {
+  query: string;
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  items: SearchItem[];
 }

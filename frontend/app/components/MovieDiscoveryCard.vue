@@ -1,19 +1,26 @@
 <script setup lang="ts">
 import type { MovieCardSummary } from '~/types/catalog'
-import { formatMediaType, imagePlaceholderUrl, moviePathBySlug } from '~/utils/media'
+import {
+  formatMediaType,
+  imagePlaceholderUrl,
+  moviePathBySlug,
+  safeImageUrl,
+} from '~/utils/media'
 
 const props = defineProps<{
   movie: MovieCardSummary
+  roleName?: string | null
 }>()
 
 const posterFailed = ref(false)
 const posterLoaded = ref(false)
 const posterPlaceholderFailed = ref(false)
 const posterImage = ref<HTMLImageElement | null>(null)
-const posterPlaceholderUrl = computed(() => imagePlaceholderUrl(props.movie.posterUrl))
+const safePosterUrl = computed(() => safeImageUrl(props.movie.posterUrl))
+const posterPlaceholderUrl = computed(() => imagePlaceholderUrl(safePosterUrl.value))
 
 watch(
-  () => props.movie.posterUrl,
+  safePosterUrl,
   () => {
     posterFailed.value = false
     posterLoaded.value = false
@@ -33,7 +40,6 @@ onMounted(() => {
   <NuxtLink
     :to="moviePathBySlug(movie.slug)"
     class="movie-card"
-    :aria-label="`查看《${movie.title}》详情`"
   >
     <div class="movie-card__poster">
       <img
@@ -48,9 +54,9 @@ onMounted(() => {
         @error="posterPlaceholderFailed = true"
       >
       <img
-        v-if="movie.posterUrl && !posterFailed"
+        v-if="safePosterUrl && !posterFailed"
         ref="posterImage"
-        :src="movie.posterUrl"
+        :src="safePosterUrl"
         :alt="`${movie.title}海报`"
         class="movie-card__image"
         :class="{ 'is-loaded': posterLoaded }"
@@ -81,6 +87,9 @@ onMounted(() => {
       </p>
       <p v-else class="movie-card__subtitle">
         {{ formatMediaType(movie.mediaType) }}
+      </p>
+      <p v-if="roleName" class="movie-card__role" :title="roleName">
+        饰 {{ roleName }}
       </p>
     </div>
   </NuxtLink>
@@ -216,6 +225,17 @@ onMounted(() => {
   font-weight: 450;
   line-height: 1.35;
   letter-spacing: 0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.movie-card__role {
+  margin: 5px 0 0;
+  overflow: hidden;
+  color: rgb(255 255 255 / 72%);
+  font-size: 11px;
+  font-weight: 560;
+  line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import type { ActorCollaborator, MovieCastMember } from '~/types/catalog'
-import { actorPathBySlug, displayInitial, imagePlaceholderUrl } from '~/utils/media'
+import type { MovieCastMember } from '~/types/catalog'
+import {
+  actorPathBySlug,
+  displayInitial,
+  imagePlaceholderUrl,
+  safeImageUrl,
+} from '~/utils/media'
 
 const props = defineProps<{
-  person: MovieCastMember | ActorCollaborator
+  person: MovieCastMember
   badge?: string
   subtitle?: string
 }>()
@@ -12,10 +17,11 @@ const imageFailed = ref(false)
 const imageLoaded = ref(false)
 const imagePlaceholderFailed = ref(false)
 const personImage = ref<HTMLImageElement | null>(null)
-const imagePlaceholderUrlValue = computed(() => imagePlaceholderUrl(props.person.photoUrl))
+const safePhotoUrl = computed(() => safeImageUrl(props.person.photoUrl))
+const imagePlaceholderUrlValue = computed(() => imagePlaceholderUrl(safePhotoUrl.value))
 
 watch(
-  () => props.person.photoUrl,
+  safePhotoUrl,
   () => {
     imageFailed.value = false
     imageLoaded.value = false
@@ -40,7 +46,6 @@ const secondaryText = computed(() => {
   <NuxtLink
     :to="actorPathBySlug(person.slug)"
     class="person-card"
-    :aria-label="`查看${person.name}的演员资料`"
   >
     <div class="person-card__portrait">
       <img
@@ -55,9 +60,9 @@ const secondaryText = computed(() => {
         @error="imagePlaceholderFailed = true"
       >
       <img
-        v-if="person.photoUrl && !imageFailed"
+        v-if="safePhotoUrl && !imageFailed"
         ref="personImage"
-        :src="person.photoUrl"
+        :src="safePhotoUrl"
         :alt="`${person.name}照片`"
         class="person-card__image"
         :class="{ 'is-loaded': imageLoaded }"

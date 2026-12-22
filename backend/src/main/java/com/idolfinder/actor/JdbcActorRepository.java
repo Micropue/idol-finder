@@ -13,8 +13,6 @@ import java.util.List;
 import java.util.Optional;
 
 public final class JdbcActorRepository implements ActorRepository {
-    private static final int CO_ACTOR_LIMIT = 12;
-
     private static final String ACTOR_DETAIL_SQL = """
             SELECT
                 a.id,
@@ -49,33 +47,32 @@ public final class JdbcActorRepository implements ActorRepository {
                 YEAR(m.release_date) AS release_year,
                 m.media_type,
                 ma.is_representative,
-                ma.billing_order
+                ma.billing_order,
+                GROUP_CONCAT(DISTINCT c.name ORDER BY c.name SEPARATOR ' / ') AS character_name
             FROM movie_actors ma
             JOIN movies m ON m.id = ma.movie_id
+            LEFT JOIN actor_characters ac
+              ON ac.movie_id = ma.movie_id
+             AND ac.actor_id = ma.actor_id
+            LEFT JOIN movie_characters mc
+              ON mc.movie_id = ac.movie_id
+             AND mc.character_id = ac.character_id
+            LEFT JOIN characters c
+              ON c.id = mc.character_id
+             AND c.deleted_at IS NULL
             WHERE ma.actor_id = ?
               AND m.deleted_at IS NULL
+            GROUP BY
+                m.id,
+                m.title,
+                m.original_title,
+                m.poster_url,
+                m.release_date,
+                m.media_type,
+                ma.id,
+                ma.is_representative,
+                ma.billing_order
             ORDER BY ma.is_representative DESC, ma.billing_order ASC, m.release_date DESC, m.id ASC
-            """;
-
-    private static final String CO_ACTORS_SQL = """
-            SELECT
-                a2.id,
-                a2.name,
-                a2.original_name,
-                a2.photo_url,
-                COUNT(DISTINCT mine.movie_id) AS shared_movie_count
-            FROM movie_actors mine
-            JOIN movie_actors other
-              ON other.movie_id = mine.movie_id
-             AND other.actor_id <> mine.actor_id
-            JOIN actors a2 ON a2.id = other.actor_id
-            JOIN movies m ON m.id = mine.movie_id
-            WHERE mine.actor_id = ?
-              AND a2.deleted_at IS NULL
-              AND m.deleted_at IS NULL
-            GROUP BY a2.id, a2.name, a2.original_name, a2.photo_url
-            ORDER BY shared_movie_count DESC, a2.id ASC
-            LIMIT ?
             """;
 
     private final DataSource dataSource;
@@ -105,8 +102,7 @@ public final class JdbcActorRepository implements ActorRepository {
                     actor.biography(),
                     actor.knownFor(),
                     movies.size(),
-                    movies,
-                    findCoActors(connection, id)
+                    movies
             ));
         } catch (SQLException exception) {
             throw new IllegalStateException("查询演员详情失败", exception);
@@ -154,36 +150,13 @@ public final class JdbcActorRepository implements ActorRepository {
                             resultSet.getObject("release_year", Integer.class),
                             resultSet.getString("media_type"),
                             resultSet.getBoolean("is_representative"),
-                            resultSet.getInt("billing_order")
+                            resultSet.getInt("billing_order"),
+                            normalizeNullable(resultSet.getString("character_name"))
                     ));
                 }
             }
         }
         return List.copyOf(movies);
-    }
-
-    private List<ActorDetail.CoActor> findCoActors(Connection connection, long actorId) throws SQLException {
-        List<ActorDetail.CoActor> coActors = new ArrayList<>();
-        try (PreparedStatement statement = connection.prepareStatement(CO_ACTORS_SQL)) {
-            statement.setLong(1, actorId);
-            statement.setInt(2, CO_ACTOR_LIMIT);
-            try (ResultSet resultSet = statement.executeQuery()) {
-                while (resultSet.next()) {
-                    long id = resultSet.getLong("id");
-                    String name = resultSet.getString("name");
-                    String originalName = resultSet.getString("original_name");
-                    coActors.add(new ActorDetail.CoActor(
-                            id,
-                            EntitySlug.actor(id, name, originalName),
-                            name,
-                            originalName,
-                            resultSet.getString("photo_url"),
-                            resultSet.getInt("shared_movie_count")
-                    ));
-                }
-            }
-        }
-        return List.copyOf(coActors);
     }
 
     private static List<String> splitOccupations(String value) {
@@ -194,6 +167,14 @@ public final class JdbcActorRepository implements ActorRepository {
                 .map(String::trim)
                 .filter(part -> !part.isEmpty())
                 .toList();
+    }
+
+    private static String normalizeNullable(String value) {
+        if (value == null) {
+            return null;
+        }
+        String stripped = value.strip();
+        return stripped.isEmpty() ? null : stripped;
     }
 
     private record ActorRow(

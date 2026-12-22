@@ -5,6 +5,7 @@ import com.idolfinder.config.AppConfig;
 import com.idolfinder.db.Database;
 import com.idolfinder.home.JdbcHomeRepository;
 import com.idolfinder.movie.JdbcMovieRepository;
+import com.idolfinder.search.JdbcSearchRepository;
 import com.idolfinder.web.AppServer;
 import io.javalin.Javalin;
 import org.slf4j.Logger;
@@ -25,6 +26,7 @@ public final class Application {
                 new JdbcMovieRepository(database.dataSource()),
                 new JdbcHomeRepository(database.dataSource()),
                 new JdbcActorRepository(database.dataSource()),
+                new JdbcSearchRepository(database.dataSource()),
                 database::close
         );
 

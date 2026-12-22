@@ -1,5 +1,7 @@
 package com.idolfinder.movie;
 
+import com.idolfinder.catalog.ViewingSource;
+
 import java.util.List;
 
 public record MovieDetail(
@@ -10,10 +12,13 @@ public record MovieDetail(
         String mediaType,
         String posterUrl,
         String backdropUrl,
+        String logoUrl,
         String synopsis,
         String releaseDate,
         Integer releaseYear,
         Integer runtimeMinutes,
+        Integer durationSeconds,
+        String albumName,
         String countryRegion,
         String language,
         List<String> directors,
@@ -36,14 +41,6 @@ public record MovieDetail(
     ) {
     }
 
-    public record ViewingSource(
-            String platformName,
-            String watchUrl,
-            String resourceType,
-            String region
-    ) {
-    }
-
     public record CastMember(
             long id,
             String slug,
@@ -51,7 +48,8 @@ public record MovieDetail(
             String originalName,
             String photoUrl,
             int billingOrder,
-            boolean isRepresentative
+            boolean isRepresentative,
+            String characterName
     ) {
     }
 

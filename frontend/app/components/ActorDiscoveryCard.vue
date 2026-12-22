@@ -1,20 +1,26 @@
 <script setup lang="ts">
 import type { PopularActorSummary } from '~/types/catalog'
-import { actorPathBySlug, displayInitial, imagePlaceholderUrl } from '~/utils/media'
+import {
+  actorPathBySlug,
+  displayInitial,
+  imagePlaceholderUrl,
+  safeImageUrl,
+} from '~/utils/media'
 
 const props = defineProps<{
   actor: PopularActorSummary
-  rank: number
+  rank?: number
 }>()
 
 const imageFailed = ref(false)
 const imageLoaded = ref(false)
 const imagePlaceholderFailed = ref(false)
 const actorImage = ref<HTMLImageElement | null>(null)
-const imagePlaceholderUrlValue = computed(() => imagePlaceholderUrl(props.actor.photoUrl))
+const safePhotoUrl = computed(() => safeImageUrl(props.actor.photoUrl))
+const imagePlaceholderUrlValue = computed(() => imagePlaceholderUrl(safePhotoUrl.value))
 
 watch(
-  () => props.actor.photoUrl,
+  safePhotoUrl,
   () => {
     imageFailed.value = false
     imageLoaded.value = false
@@ -34,7 +40,6 @@ onMounted(() => {
   <NuxtLink
     :to="actorPathBySlug(actor.slug)"
     class="actor-card"
-    :aria-label="`查看${actor.name}的演员资料`"
   >
     <div class="actor-card__portrait">
       <img
@@ -49,9 +54,9 @@ onMounted(() => {
         @error="imagePlaceholderFailed = true"
       >
       <img
-        v-if="actor.photoUrl && !imageFailed"
+        v-if="safePhotoUrl && !imageFailed"
         ref="actorImage"
-        :src="actor.photoUrl"
+        :src="safePhotoUrl"
         :alt="`${actor.name}头像`"
         class="actor-card__image"
         :class="{ 'is-loaded': imageLoaded }"
@@ -66,11 +71,11 @@ onMounted(() => {
         {{ displayInitial(actor.name) }}
       </span>
       <div class="actor-card__shade" aria-hidden="true" />
-      <span class="actor-card__rank" aria-hidden="true">
+      <span v-if="rank" class="actor-card__rank" aria-hidden="true">
         {{ String(rank).padStart(2, '0') }}
       </span>
       <span v-if="actor.movieCount > 0" class="actor-card__count">
-        {{ actor.movieCount }} 部作品
+        {{ actor.movieCount }} 项作品
       </span>
       <div class="actor-card__caption">
         <h3 class="actor-card__name" :title="actor.name">

@@ -1,4 +1,7 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
+const backendBaseUrl = (process.env.NUXT_API_BASE || 'http://localhost:7070')
+  .replace(/\/+$/, '')
+
 export default defineNuxtConfig({
   compatibilityDate: '2026-12-22',
   devtools: { enabled: false },
@@ -17,6 +20,10 @@ export default defineNuxtConfig({
     '~/assets/css/main.css',
   ],
   icon: {
+    localApiEndpoint: '/_nuxt_icon',
+    clientBundle: {
+      scan: true,
+    },
     serverBundle: {
       collections: ['mdi'],
     },
@@ -27,9 +34,14 @@ export default defineNuxtConfig({
     fallback: 'dark',
   },
   runtimeConfig: {
-    apiBase: process.env.NUXT_API_BASE || 'http://localhost:7070',
+    apiBase: backendBaseUrl,
     public: {
-      apiBase: process.env.NUXT_PUBLIC_API_BASE || 'http://localhost:7070',
+      apiBase: process.env.NUXT_PUBLIC_API_BASE || '',
+    },
+  },
+  routeRules: {
+    '/api/**': {
+      proxy: `${backendBaseUrl}/api/**`,
     },
   },
   app: {

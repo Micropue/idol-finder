@@ -15,8 +15,7 @@ public record ActorDetail(
         String biography,
         String knownFor,
         int movieCount,
-        List<Movie> movies,
-        List<CoActor> coActors
+        List<Movie> movies
 ) {
     public record Movie(
             long id,
@@ -27,17 +26,8 @@ public record ActorDetail(
             Integer releaseYear,
             String mediaType,
             boolean isRepresentative,
-            int billingOrder
-    ) {
-    }
-
-    public record CoActor(
-            long id,
-            String slug,
-            String name,
-            String originalName,
-            String photoUrl,
-            int sharedMovieCount
+            int billingOrder,
+            String characterName
     ) {
     }
 }

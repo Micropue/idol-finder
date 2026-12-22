@@ -1,13 +1,16 @@
 <script setup lang="ts">
+import { safeImageUrl } from '~/utils/media'
+
 const props = defineProps<{
   src?: string | null
   variant: 'movie' | 'actor'
 }>()
 
 const imageFailed = ref(false)
+const safeSrc = computed(() => safeImageUrl(props.src))
 
 watch(
-  () => props.src,
+  safeSrc,
   () => {
     imageFailed.value = false
   },
@@ -21,9 +24,9 @@ watch(
     aria-hidden="true"
   >
     <img
-      v-if="src && !imageFailed"
-      :key="src"
-      :src="src"
+      v-if="safeSrc && !imageFailed"
+      :key="safeSrc"
+      :src="safeSrc"
       alt=""
       class="detail-backdrop__image"
       decoding="async"
