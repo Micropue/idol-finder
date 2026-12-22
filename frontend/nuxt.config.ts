@@ -1,0 +1,47 @@
+// https://nuxt.com/docs/api/configuration/nuxt-config
+export default defineNuxtConfig({
+  compatibilityDate: '2026-12-22',
+  devtools: { enabled: true },
+  devServer: {
+    port: 3458,
+  },
+  modules: ['@nuxt/ui'],
+  css: [
+    '@fontsource-variable/syne/index.css',
+    '@fontsource/geist/400.css',
+    '@fontsource/geist/500.css',
+    '@fontsource/geist/600.css',
+    '@fontsource/geist/700.css',
+    '@fontsource/geist-mono/400.css',
+    '~/assets/css/main.css',
+  ],
+  icon: {
+    serverBundle: {
+      collections: ['mdi'],
+    },
+    fallbackToApi: false,
+  },
+  colorMode: {
+    preference: 'dark',
+    fallback: 'dark',
+  },
+  runtimeConfig: {
+    apiBase: process.env.NUXT_API_BASE || 'http://localhost:7070',
+    public: {
+      apiBase: process.env.NUXT_PUBLIC_API_BASE || 'http://localhost:7070',
+    },
+  },
+  app: {
+    head: {
+      htmlAttrs: { lang: 'zh-CN' },
+      title: 'Idol Finder',
+      meta: [
+        {
+          name: 'description',
+          content: 'Idol Finder —— 快速查找和整理偶像资料。',
+        },
+      ],
+      link: [{ rel: 'icon', type: 'image/x-icon', href: '/favicon.ico' }],
+    },
+  },
+})

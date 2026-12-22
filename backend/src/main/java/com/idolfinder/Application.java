@@ -1,0 +1,32 @@
+package com.idolfinder;
+
+import com.idolfinder.config.AppConfig;
+import com.idolfinder.db.Database;
+import com.idolfinder.web.AppServer;
+import io.javalin.Javalin;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public final class Application {
+    private static final Logger LOGGER = LoggerFactory.getLogger(Application.class);
+
+    private Application() {
+    }
+
+    public static void main(String[] args) {
+        AppConfig config = AppConfig.fromEnvironment();
+        Database database = Database.connect(config);
+        Javalin app = AppServer.create(config, database::isHealthy, database::close);
+
+        try {
+            app.start(config.port());
+        } catch (RuntimeException exception) {
+            database.close();
+            throw exception;
+        }
+
+        Runtime.getRuntime().addShutdownHook(new Thread(app::stop, "idol-finder-shutdown"));
+        LOGGER.info("Idol Finder API is ready at http://localhost:{}", config.port());
+    }
+}
+

@@ -1,0 +1,45 @@
+name: idol-finder
+
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-idol_finder}
+      MYSQL_USER: ${MYSQL_USER:-idol_finder}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-idol_finder_dev}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_dev}
+    ports:
+      - "${MYSQL_PORT:-3323}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'MYSQL_PWD="$${MYSQL_ROOT_PASSWORD}" mysqladmin ping -h 127.0.0.1 -u root --silent',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      PORT: 7070
+      DB_URL: "jdbc:mysql://db:3306/${MYSQL_DATABASE:-idol_finder}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8"
+      DB_USER: ${MYSQL_USER:-idol_finder}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-idol_finder_dev}
+      CORS_ORIGINS: ${CORS_ORIGINS-http://localhost:3458,http://127.0.0.1:3458}
+    ports:
+      - "${API_PORT:-7070}:7070"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  mysql_data:
+

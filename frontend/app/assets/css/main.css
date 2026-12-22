@@ -1,0 +1,35 @@
+@import "tailwindcss";
+@import "@nuxt/ui";
+
+@theme {
+  --font-sans: 'Geist', sans-serif;
+  --font-mono: 'Geist Mono', monospace;
+  --font-display: 'Syne Variable', 'Geist', sans-serif;
+}
+
+:root {
+  --ui-radius: 0.5rem;
+  --ui-bg: #000;
+  --ui-bg-muted: var(--ui-color-neutral-950);
+  --ui-bg-elevated: var(--ui-color-neutral-950);
+  --ui-bg-accented: var(--ui-color-neutral-900);
+  --ui-text: #fff;
+  --ui-text-muted: var(--ui-color-neutral-400);
+  --ui-text-toned: var(--ui-color-neutral-300);
+  --ui-text-highlighted: #fff;
+  --ui-border: var(--ui-color-neutral-800);
+  --ui-primary: #fff;
+}
+
+html {
+  font-size: 14px;
+  color-scheme: dark;
+  background-color: #000;
+}
+
+body {
+  min-height: 100vh;
+  background-color: #000;
+  color: #fff;
+}
+
