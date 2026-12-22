@@ -1,25 +1,48 @@
+<script setup lang="ts">
+const isBrandHidden = useNavbarBrandHidden()
+</script>
+
 <template>
-  <header class="site-navbar">
-    <nav class="site-navbar__pill" aria-label="主导航">
-      <NuxtLink
-        to="/"
-        class="site-navbar__brand"
-        aria-label="IDOL Finder 首页"
+  <header
+    class="site-navbar"
+    :class="{ 'is-brand-hidden': isBrandHidden }"
+  >
+    <nav
+      aria-label="主导航"
+      :aria-hidden="isBrandHidden || undefined"
+    >
+      <GlassSurface
+        data-navbar-pill
+        width="fit-content"
+        :height="58"
+        :border-radius="29"
+        :distortion-scale="-150"
+        :displace="0.55"
+        :background-opacity="0.1"
+        :saturation="1.2"
+        class-name="site-navbar__glass"
       >
-        <img
-          src="/logo.webp"
-          alt=""
-          width="64"
-          height="36"
-          class="site-navbar__logo"
-          decoding="async"
-          aria-hidden="true"
+        <NuxtLink
+          to="/"
+          class="site-navbar__brand"
+          aria-label="IDOL Finder 首页"
+          :tabindex="isBrandHidden ? -1 : undefined"
         >
-        <span class="site-navbar__wordmark" aria-hidden="true">
-          <span class="site-navbar__wordmark-heavy">IDOL</span>
-          <span class="site-navbar__wordmark-light">Finder</span>
-        </span>
-      </NuxtLink>
+          <img
+            src="/logo.webp"
+            alt=""
+            width="64"
+            height="36"
+            class="site-navbar__logo"
+            decoding="async"
+            aria-hidden="true"
+          >
+          <span class="site-navbar__wordmark" aria-hidden="true">
+            <span class="site-navbar__wordmark-heavy">IDOL</span>
+            <span class="site-navbar__wordmark-light">Finder</span>
+          </span>
+        </NuxtLink>
+      </GlassSurface>
     </nav>
   </header>
 </template>
@@ -32,40 +55,25 @@
   z-index: 50;
   max-width: calc(100vw - 28px);
   pointer-events: none;
+  transition: opacity 240ms ease;
 }
 
-.site-navbar__pill {
-  position: relative;
-  display: inline-flex;
-  overflow: hidden;
-  border: 1px solid rgb(255 255 255 / 17%);
-  border-radius: 999px;
-  background:
-    linear-gradient(
-      135deg,
-      rgb(255 255 255 / 15%) 0%,
-      rgb(255 255 255 / 4%) 48%,
-      rgb(255 255 255 / 9%) 100%
-    ),
-    rgb(8 11 17 / 56%);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 22%),
-    inset 0 -1px 0 rgb(255 255 255 / 4%),
-    0 18px 48px rgb(0 0 0 / 38%);
-  -webkit-backdrop-filter: blur(24px) saturate(165%);
-  backdrop-filter: blur(24px) saturate(165%);
+.site-navbar nav {
   pointer-events: auto;
-  transition:
-    border-color 240ms ease,
-    box-shadow 240ms ease;
 }
 
-.site-navbar__pill:hover {
-  border-color: rgb(255 255 255 / 26%);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 26%),
-    inset 0 -1px 0 rgb(255 255 255 / 6%),
-    0 20px 52px rgb(0 0 0 / 42%);
+.site-navbar.is-brand-hidden {
+  opacity: 0;
+}
+
+.site-navbar.is-brand-hidden nav {
+  pointer-events: none;
+}
+
+.site-navbar :deep(.site-navbar__glass .glass-surface__content) {
+  width: auto;
+  height: auto;
+  padding: 0;
 }
 
 .site-navbar__brand {
@@ -74,7 +82,7 @@
   gap: 12px;
   min-width: 0;
   padding: 10px 22px 10px 12px;
-  border-radius: inherit;
+  border-radius: 999px;
   color: #fff;
   text-decoration: none;
   outline: none;
@@ -140,7 +148,7 @@
 
   .site-navbar__brand {
     gap: 8px;
-    padding: 8px 16px 8px 9px;
+    padding: 13px 18px 13px 10px;
   }
 
   .site-navbar__logo {
@@ -154,7 +162,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .site-navbar__pill,
+  .site-navbar {
+    transition: none;
+  }
+
   .site-navbar__logo,
   .site-navbar__wordmark-light {
     transition: none;

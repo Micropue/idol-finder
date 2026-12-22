@@ -1,6 +1,6 @@
 # Idol Finder
 
-一个用于快速检索和整理偶像资料的课程设计项目骨架，采用 Nuxt 4、Nuxt UI、Javalin、MySQL 与 Docker Compose。当前暂未包含业务模块，待后续开发。
+一个用于快速检索和整理偶像资料的课程设计项目，采用 Nuxt 4、Nuxt UI、Javalin、MySQL 与 Docker Compose。首页提供电影背景轮播、搜索框以及热门演员、热门电影与类型片单。
 
 ## 技术栈
 
@@ -51,6 +51,8 @@ npm run dev
 ```
 
 打开 [http://localhost:3458](http://localhost:3458)。前端默认通过 `http://localhost:7070` 访问后端，可在 `frontend/.env` 中设置 `NUXT_PUBLIC_API_BASE` 覆盖。
+
+开发服务器监听 `0.0.0.0:3458`，同一局域网内的其他设备可通过终端输出的 `Network` 地址访问。
 
 如果前后端部署在不同主机，浏览器端使用 `NUXT_PUBLIC_API_BASE` 指定公网或内网可访问的后端地址，Nuxt 服务端渲染（SSR）使用 `NUXT_API_BASE` 指定服务端可访问的后端地址。
 
@@ -104,8 +106,8 @@ cd frontend && npm run typecheck && npm run build
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/api/health` | 服务与数据库健康检查 |
-
-当前仅保留健康检查接口，用于验证 Javalin 与 MySQL 的连通性；业务接口和数据库表结构待后续开发。
+| `GET` | `/api/movies/featured` | 获取首页轮播使用的 5 部精选电影及横版大图 |
+| `GET` | `/api/home/discovery` | 获取首页热门演员、热门电影、热门剧集（有数据时）及类型分类 |
 
 ## 环境变量
 

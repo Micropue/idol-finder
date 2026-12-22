@@ -1,7 +1,10 @@
 package com.idolfinder;
 
+import com.idolfinder.actor.JdbcActorRepository;
 import com.idolfinder.config.AppConfig;
 import com.idolfinder.db.Database;
+import com.idolfinder.home.JdbcHomeRepository;
+import com.idolfinder.movie.JdbcMovieRepository;
 import com.idolfinder.web.AppServer;
 import io.javalin.Javalin;
 import org.slf4j.Logger;
@@ -16,7 +19,14 @@ public final class Application {
     public static void main(String[] args) {
         AppConfig config = AppConfig.fromEnvironment();
         Database database = Database.connect(config);
-        Javalin app = AppServer.create(config, database::isHealthy, database::close);
+        Javalin app = AppServer.create(
+                config,
+                database::isHealthy,
+                new JdbcMovieRepository(database.dataSource()),
+                new JdbcHomeRepository(database.dataSource()),
+                new JdbcActorRepository(database.dataSource()),
+                database::close
+        );
 
         try {
             app.start(config.port());

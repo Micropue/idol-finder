@@ -1,8 +1,9 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
   compatibilityDate: '2026-12-22',
-  devtools: { enabled: true },
+  devtools: { enabled: false },
   devServer: {
+    host: '0.0.0.0',
     port: 3458,
   },
   modules: ['@nuxt/ui'],
@@ -32,6 +33,10 @@ export default defineNuxtConfig({
     },
   },
   app: {
+    pageTransition: {
+      name: 'page',
+      mode: 'out-in',
+    },
     head: {
       htmlAttrs: { lang: 'zh-CN' },
       title: 'Idol Finder',
