@@ -28,6 +28,7 @@ const logsDir = join(homedir(), 'Library', 'Logs', 'IdolFinder')
 const stateFile = join(logsDir, 'production-state.json')
 const lockFile = join(logsDir, 'production.lock')
 const publicUrlFile = join(logsDir, 'public-url.txt')
+const publicUrlsFile = join(logsDir, 'public-urls.txt')
 const buildMetaFile = join(outputDir, 'idol-build-meta.json')
 const legacyLaunchAgentLabel = 'com.idolfinder.preview'
 const legacyLaunchAgentPlist = join(homedir(), 'Library', 'LaunchAgents', `${legacyLaunchAgentLabel}.plist`)
@@ -42,6 +43,12 @@ const providerLabels = {
   pinggy: 'Pinggy (SSH 443)',
   'localhost.run': 'localhost.run (SSH)',
 }
+const tunnelStatusLabels = {
+  starting: '启动中',
+  up: '可用',
+  broken: '坏掉',
+  failed: '启动失败',
+}
 const healthHeaders = {
   accept: 'application/json',
   'ngrok-skip-browser-warning': 'true',
@@ -52,8 +59,9 @@ let shuttingDown = false
 let shutdownPromise = null
 let lockHeld = false
 let serverState = null
-let activeTunnel = null
+const tunnelEntries = new Map()
 const liveChildren = new Set()
+let temporaryFileSequence = 0
 
 function isExecutable(filePath) {
   try {
@@ -209,7 +217,7 @@ function firstLine(message) {
 }
 
 function printHelp() {
-  process.stdout.write(`Idol Finder 生产端一键构建、启动与公网映射
+  process.stdout.write(`Idol Finder 生产端一键构建、启动与多公网入口
 
 用法：
   ./scripts/start-production.mjs [选项]
@@ -217,7 +225,7 @@ function printHelp() {
 选项：
   --port <端口>          本地生产服务端口，默认 ${defaultPort}
   --api-port <端口>      Javalin 后端端口，默认 ${defaultApiPort}
-  --providers <列表>     公网工具顺序，逗号分隔
+  --providers <列表>     同时启动的公网工具，逗号分隔
                          可选：${defaultProviderIds.join(', ')}
   --skip-build           跳过构建，直接使用现有 frontend/.output
   --no-tunnel            只启动本机生产服务，不建立公网映射
@@ -231,8 +239,8 @@ function printHelp() {
   IDOL_NGROK_URL         ngrok 固定域名，设为 none 时使用随机域名
   IDOL_NGROK_CONFIG      ngrok 配置文件路径
   IDOL_CLOUDFLARE_PROTOCOL  Cloudflare 传输协议，默认 quic
-  IDOL_HEALTH_INTERVAL_MS 健康检查间隔，默认 12000
-  IDOL_HEALTH_FAILURES    连续失败多少次后切换隧道，默认 2
+  IDOL_HEALTH_INTERVAL_MS 链接状态检查间隔，默认 12000
+  IDOL_HEALTH_FAILURES    连续失败多少次后标记为坏掉，默认 2
 `)
 }
 
@@ -303,6 +311,7 @@ function parseArgs(argv) {
   if (options.providers.length === 0) {
     options.providers = [...defaultProviderIds]
   }
+  options.providers = [...new Set(options.providers)]
   const invalid = options.providers.find((id) => !providerLabels[id])
   if (invalid) {
     throw new Error(`不支持的隧道工具：${invalid}。可选：${defaultProviderIds.join(', ')}`)
@@ -341,7 +350,8 @@ function readState() {
 
 function writeTextAtomic(filePath, content) {
   mkdirSync(dirname(filePath), { recursive: true })
-  const temporaryFile = `${filePath}.${process.pid}.tmp`
+  temporaryFileSequence += 1
+  const temporaryFile = `${filePath}.${process.pid}.${temporaryFileSequence}.tmp`
   writeFileSync(temporaryFile, content)
   renameSync(temporaryFile, filePath)
 }
@@ -353,20 +363,65 @@ function writeState(state) {
 function removeState() {
   rmSync(stateFile, { force: true })
   rmSync(publicUrlFile, { force: true })
+  rmSync(publicUrlsFile, { force: true })
 }
 
-function publishUrl(tunnel) {
-  writeTextAtomic(publicUrlFile, `${tunnel.url}\n`)
-  const state = readState()
-  if (state) {
-    writeState({
-      ...state,
-      tunnelProvider: tunnel.id,
-      tunnelPid: Number.isInteger(tunnel.pid) ? tunnel.pid : null,
-      publicUrl: tunnel.url,
-      updatedAt: new Date().toISOString(),
-    })
+function tunnelStatusText(status) {
+  return tunnelStatusLabels[status] || status
+}
+
+function serializeTunnelEntry(entry) {
+  return {
+    id: entry.id,
+    label: entry.label,
+    url: entry.url,
+    pid: Number.isInteger(entry.pid) ? entry.pid : null,
+    status: entry.status,
+    reason: entry.reason,
+    updatedAt: entry.updatedAt,
   }
+}
+
+function syncStateAndLinks() {
+  const state = readState()
+  if (!state) {
+    return
+  }
+  const tunnels = [...tunnelEntries.values()].map(serializeTunnelEntry)
+  const primary = tunnels.find((tunnel) => tunnel.status === 'up' && tunnel.url) || null
+  const lines = tunnels.map((tunnel) => {
+    const parts = [`[${tunnelStatusText(tunnel.status)}]`, tunnel.label]
+    if (tunnel.url) {
+      parts.push(tunnel.url)
+    }
+    if (tunnel.reason) {
+      parts.push(`· ${firstLine(tunnel.reason)}`)
+    }
+    return parts.join('  ')
+  })
+  writeTextAtomic(publicUrlsFile, `${lines.join('\n')}${lines.length ? '\n' : ''}`)
+  if (primary) {
+    writeTextAtomic(publicUrlFile, `${primary.url}\n`)
+  } else {
+    rmSync(publicUrlFile, { force: true })
+  }
+  writeState({
+    ...state,
+    tunnels,
+    tunnelProvider: primary?.id || null,
+    tunnelPid: primary?.pid || null,
+    publicUrl: primary?.url || null,
+    updatedAt: new Date().toISOString(),
+  })
+}
+
+function setTunnelStatus(entry, status, reason = '') {
+  const changed = entry.status !== status || entry.reason !== reason
+  entry.status = status
+  entry.reason = reason
+  entry.updatedAt = new Date().toISOString()
+  syncStateAndLinks()
+  return changed
 }
 
 function processAlive(pid) {
@@ -477,10 +532,23 @@ function isManagedTunnelProcess(pid, state) {
 async function cleanupStaleProcesses() {
   const state = readState()
   if (state) {
-    if (isManagedTunnelProcess(state.tunnelPid, state)) {
-      log(`清理上次遗留的公网映射 PID ${state.tunnelPid}...`)
-      await stopPid(state.tunnelPid)
+    const tunnelPids = new Set()
+    if (Array.isArray(state.tunnels)) {
+      for (const tunnel of state.tunnels) {
+        if (Number.isInteger(tunnel.pid)) {
+          tunnelPids.add(tunnel.pid)
+        }
+      }
     }
+    if (Number.isInteger(state.tunnelPid)) {
+      tunnelPids.add(state.tunnelPid)
+    }
+    await Promise.all([...tunnelPids].map(async (pid) => {
+      if (isManagedTunnelProcess(pid, state)) {
+        log(`清理上次遗留的公网映射 PID ${pid}...`)
+        await stopPid(pid)
+      }
+    }))
     if (isManagedServerProcess(state.serverPid, state)) {
       log(`清理上次遗留的生产服务 PID ${state.serverPid}...`)
       await stopPid(state.serverPid)
@@ -558,24 +626,6 @@ async function checkHomepage(baseUrl, timeoutMs = 8000) {
   } catch {
     return false
   }
-}
-
-async function checkPublicReady(baseUrl) {
-  if (!await checkHealthEndpoint(baseUrl, 8000)) {
-    return false
-  }
-  return checkHomepage(baseUrl, 10000)
-}
-
-async function waitForPublicReady(baseUrl, timeoutMs = 25000) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline && !shuttingDown) {
-    if (await checkPublicReady(baseUrl)) {
-      return true
-    }
-    await sleep(1000)
-  }
-  return false
 }
 
 async function ensureBackend(options) {
@@ -750,6 +800,7 @@ async function startServer(options) {
         apiPort: options.apiPort,
         serverPid: child.pid,
         tunnelPid: null,
+        tunnels: [],
         startedAt: new Date().toISOString(),
       })
       return state
@@ -777,12 +828,9 @@ function startProcessTunnel(config) {
       return
     }
     const recentLines = []
-    const candidates = []
     let settled = false
-    let checking = false
     let exitInfo = null
     let exitResolve
-    let pollTimer = null
     let timeoutTimer = null
     const exitPromise = new Promise((resolveExit) => {
       exitResolve = resolveExit
@@ -812,12 +860,35 @@ function startProcessTunnel(config) {
         return
       }
       settled = true
-      clearInterval(pollTimer)
       clearTimeout(timeoutTimer)
       await stop()
       const tail = recentLines.slice(-12)
       const detail = tail.length ? `\n${tail.map((line) => `  | ${line}`).join('\n')}` : ''
       rejectPromise(new Error(`${message}${detail}`))
+    }
+    const resolveWithUrl = (url) => {
+      if (settled || exitInfo || shuttingDown) {
+        return
+      }
+      settled = true
+      clearTimeout(timeoutTimer)
+      resolvePromise({
+        id: config.id,
+        label: config.label,
+        url,
+        isProcess: true,
+        pid: child.pid,
+        child,
+        exitPromise,
+        stop,
+        lastLines: () => recentLines.slice(-15),
+        get exited() {
+          return Boolean(exitInfo)
+        },
+        get exitInfo() {
+          return exitInfo
+        },
+      })
     }
     const handleLine = (rawLine) => {
       const cleaned = cleanOutput(rawLine).trim()
@@ -829,12 +900,14 @@ function startProcessTunnel(config) {
       if (recentLines.length > 80) {
         recentLines.shift()
       }
+      if (settled || exitInfo || shuttingDown) {
+        return
+      }
       for (const rawUrl of config.extractUrls(cleaned)) {
         try {
           const normalized = normalizeUrl(rawUrl)
-          if (!candidates.includes(normalized)) {
-            candidates.push(normalized)
-          }
+          resolveWithUrl(normalized)
+          break
         } catch {
         }
       }
@@ -855,49 +928,8 @@ function startProcessTunnel(config) {
     child.once('error', (error) => finishExit(null, null, error))
     child.once('exit', (code, signal) => finishExit(code, signal, null))
     timeoutTimer = setTimeout(() => {
-      rejectWith(`在 ${Math.round(config.readyTimeoutMs / 1000)} 秒内未建立可用的公网入口`)
+      rejectWith(`在 ${Math.round(config.readyTimeoutMs / 1000)} 秒内未输出公网地址`)
     }, config.readyTimeoutMs)
-    pollTimer = setInterval(async () => {
-      if (settled || checking || exitInfo || candidates.length === 0) {
-        return
-      }
-      checking = true
-      try {
-        for (const candidate of candidates) {
-          if (settled || exitInfo || shuttingDown) {
-            break
-          }
-          if (await checkPublicReady(candidate)) {
-            if (settled || exitInfo || shuttingDown) {
-              break
-            }
-            settled = true
-            clearInterval(pollTimer)
-            clearTimeout(timeoutTimer)
-            resolvePromise({
-              id: config.id,
-              label: config.label,
-              url: candidate,
-              isProcess: true,
-              pid: child.pid,
-              child,
-              exitPromise,
-              stop,
-              lastLines: () => recentLines.slice(-15),
-              get exited() {
-                return Boolean(exitInfo)
-              },
-              get exitInfo() {
-                return exitInfo
-              },
-            })
-            break
-          }
-        }
-      } finally {
-        checking = false
-      }
-    }, 900)
   })
 }
 
@@ -980,9 +1012,6 @@ const providers = {
         throw new Error('Tailscale 未分配设备域名')
       }
       const url = `https://${dnsName}`
-      if (!await waitForPublicReady(url, 25000)) {
-        throw new Error('Tailscale Funnel 公网健康检查未通过')
-      }
       return {
         id: 'tailscale',
         label: providerLabels.tailscale,
@@ -1122,36 +1151,60 @@ const providers = {
   },
 }
 
-function printBanner(tunnel, options, index, providerIds) {
-  const fallbackIds = [
-    ...providerIds.slice(index + 1),
-    ...providerIds.slice(0, index),
-  ].filter((id) => id !== tunnel.id)
+function printTunnelTable(title, options) {
+  const entries = [...tunnelEntries.values()]
+  const primary = entries.find((entry) => entry.status === 'up' && entry.url)
   const lines = [
     '',
-    '='.repeat(64),
-    `公网地址：${tunnel.url}`,
+    '='.repeat(72),
+    title,
     `本地端口：127.0.0.1:${options.port}`,
-    `当前工具：${tunnel.label}`,
-    `备用顺序：${fallbackIds.map((id) => providerLabels[id]).join(' → ') || '无'}`,
-    `状态文件：${publicUrlFile}`,
-    '按 Ctrl+C 停止生产服务与公网映射',
-    '='.repeat(64),
-    '',
   ]
+  for (const entry of entries) {
+    lines.push(`[${tunnelStatusText(entry.status)}] ${entry.label}`)
+    if (entry.url) {
+      lines.push(`       ${entry.url}`)
+    }
+    if (entry.reason) {
+      lines.push(`       原因：${firstLine(entry.reason)}`)
+    }
+  }
+  lines.push(`兼容主地址（public-url.txt）：${primary?.url || '暂无可用链接'}`)
+  lines.push(`全部链接状态：${publicUrlsFile}`)
+  lines.push('按 Ctrl+C 停止生产服务与全部公网入口')
+  lines.push('='.repeat(72), '')
   process.stdout.write(lines.join('\n'))
 }
 
-async function monitorTunnel(tunnel, options, health) {
+async function monitorTunnelEntry(entry, options, health, staggerIndex) {
+  const tunnel = entry.tunnel
   let publicFailures = 0
   let localFailures = 0
   let homepageFailures = 0
   let healthyChecks = 0
   const threshold = health.failures
   const interval = health.interval
+  const markBroken = (reason, force = false) => {
+    if (entry.status === 'broken' && !force) {
+      return
+    }
+    setTunnelStatus(entry, 'broken', reason)
+    warn(`[坏掉] ${entry.label}${entry.url ? `：${entry.url}` : ''}（${firstLine(reason)}）`)
+  }
+  const markUp = () => {
+    if (entry.status === 'up') {
+      return
+    }
+    setTunnelStatus(entry, 'up', '')
+    log(`[恢复可用] ${entry.label}${entry.url ? `：${entry.url}` : ''}`)
+  }
+  if (staggerIndex > 0) {
+    await interruptibleSleep(Math.min(4000, staggerIndex * 800))
+  }
   while (!shuttingDown) {
     if (serverState?.exited) {
-      return { fatal: true, reason: '本地生产服务已退出' }
+      markBroken('本地生产服务已退出', true)
+      return
     }
     if (tunnel.isProcess) {
       const outcome = await Promise.race([
@@ -1159,117 +1212,145 @@ async function monitorTunnel(tunnel, options, health) {
         interruptibleSleep(interval).then(() => ({ type: 'tick' })),
       ])
       if (shuttingDown) {
-        return { fatal: false, reason: 'stopped' }
+        return
       }
       if (outcome.type === 'exit') {
         const code = outcome.info?.code
         const signal = outcome.info?.signal
-        return {
-          fatal: false,
-          reason: `映射进程退出${code !== null && code !== undefined ? `（code ${code}）` : ''}${signal ? `（${signal}）` : ''}`,
-        }
+        markBroken(`映射进程退出${code !== null && code !== undefined ? `（code ${code}）` : ''}${signal ? `（${signal}）` : ''}`, true)
+        return
       }
     } else {
       await interruptibleSleep(interval)
       if (shuttingDown) {
-        return { fatal: false, reason: 'stopped' }
+        return
       }
     }
     if (serverState?.exited) {
-      return { fatal: true, reason: '本地生产服务已退出' }
+      markBroken('本地生产服务已退出', true)
+      return
     }
-    if (await checkHealthEndpoint(tunnel.url, 8000)) {
+    if (await checkHealthEndpoint(entry.url, 8000)) {
       publicFailures = 0
       localFailures = 0
       healthyChecks += 1
-      if (healthyChecks % 5 === 0) {
-        if (await checkHomepage(tunnel.url, 10000)) {
+      if (healthyChecks % 5 === 0 || homepageFailures >= 2) {
+        if (await checkHomepage(entry.url, 10000)) {
           homepageFailures = 0
         } else {
           homepageFailures += 1
-          warn(`公网首页检查失败（${homepageFailures}/2）：${tunnel.url}`)
           if (homepageFailures >= 2) {
-            return { fatal: false, reason: '公网首页连续检查失败' }
+            markBroken('公网首页连续检查失败')
           }
         }
       }
+      if (homepageFailures < 2) {
+        markUp()
+      }
       continue
     }
-    if (!await checkHealthEndpoint(`http://127.0.0.1:${options.port}`)) {
+    if (!await checkHealthEndpoint(`http://127.0.0.1:${options.port}`, 3000)) {
       localFailures += 1
       publicFailures = 0
-      warn(`本地生产服务健康检查失败（${localFailures}/${threshold}）`)
       if (localFailures >= threshold) {
-        return { fatal: true, reason: '本地生产服务健康检查连续失败' }
+        markBroken('本地生产服务健康检查连续失败')
       }
       continue
     }
     localFailures = 0
     publicFailures += 1
-    warn(`公网健康检查失败（${publicFailures}/${threshold}）：${tunnel.url}`)
     if (publicFailures >= threshold) {
-      return { fatal: false, reason: `公网健康检查连续 ${publicFailures} 次失败` }
+      markBroken(`公网健康检查连续 ${threshold} 次失败`)
     }
   }
-  return { fatal: false, reason: 'stopped' }
 }
 
-async function runTunnelLoop(options) {
+async function runAllTunnels(options) {
   const providerIds = options.providers
   const health = {
     failures: readPositiveIntegerEnv('IDOL_HEALTH_FAILURES', 2, 1, 20),
     interval: readPositiveIntegerEnv('IDOL_HEALTH_INTERVAL_MS', 12000, 3000, 3600000),
   }
-  let cursor = 0
-  let failuresSinceSuccess = 0
-  log(`公网映射顺序：${providerIds.map((id) => providerLabels[id]).join(' → ')}`)
-  while (!shuttingDown) {
-    if (failuresSinceSuccess >= providerIds.length) {
-      warn(`${providerIds.length} 个公网工具均暂时不可用，10 秒后重新尝试...`)
-      await interruptibleSleep(10000)
-      failuresSinceSuccess = 0
-      continue
-    }
-    const index = cursor
-    cursor = (cursor + 1) % providerIds.length
-    const provider = providers[providerIds[index]]
-    log(`[${index + 1}/${providerIds.length}] 尝试 ${provider.label}...`)
-    let tunnel
+  tunnelEntries.clear()
+  for (const id of providerIds) {
+    tunnelEntries.set(id, {
+      id,
+      label: providerLabels[id],
+      status: 'starting',
+      url: null,
+      pid: null,
+      reason: '',
+      updatedAt: new Date().toISOString(),
+      tunnel: null,
+    })
+  }
+  syncStateAndLinks()
+  log(`同时启动全部公网工具：${providerIds.map((id) => providerLabels[id]).join('、')}`)
+  for (const entry of tunnelEntries.values()) {
+    log(`[启动中] ${entry.label}`)
+  }
+  await Promise.all(providerIds.map(async (id) => {
+    const entry = tunnelEntries.get(id)
     try {
-      tunnel = await provider.start(options.port)
+      const tunnel = await providers[id].start(options.port)
+      if (shuttingDown) {
+        await tunnel.stop()
+        return
+      }
+      entry.tunnel = tunnel
+      entry.url = tunnel.url
+      entry.pid = Number.isInteger(tunnel.pid) ? tunnel.pid : null
+      setTunnelStatus(entry, 'up', '')
+      log(`[可用] ${entry.label}：${entry.url}`)
     } catch (error) {
       if (shuttingDown) {
-        break
+        return
       }
-      failuresSinceSuccess += 1
       const lines = String(error.message).split('\n')
-      warn(`${provider.label} 不可用：${firstLine(lines[0])}`)
-      for (const line of lines.slice(1).slice(-6)) {
+      const reason = firstLine(lines[0] || '启动失败')
+      setTunnelStatus(entry, 'failed', reason)
+      warn(`[启动失败] ${entry.label}：${reason}`)
+      for (const line of lines.slice(1).slice(-5)) {
         warn(`  ${line}`)
       }
-      continue
     }
-    if (shuttingDown) {
-      await tunnel.stop()
-      break
+  }))
+  if (shuttingDown) {
+    return
+  }
+  printTunnelTable('全部公网入口已同时启动，当前链接状态', options)
+  let staggerIndex = 0
+  const monitorTasks = []
+  for (const entry of tunnelEntries.values()) {
+    if (entry.tunnel) {
+      monitorTasks.push(monitorTunnelEntry(entry, options, health, staggerIndex))
+      staggerIndex += 1
     }
-    activeTunnel = tunnel
-    failuresSinceSuccess = 0
-    publishUrl(tunnel)
-    printBanner(tunnel, options, index, providerIds)
-    const outcome = await monitorTunnel(tunnel, options, health)
-    activeTunnel = null
-    if (shuttingDown) {
-      break
+  }
+  if (monitorTasks.length === 0) {
+    warn('当前没有可用的公网入口，本地生产服务仍在运行；按 Ctrl+C 停止')
+    while (!shuttingDown && !serverState?.exited) {
+      await sleep(1000)
     }
-    const failedLabel = tunnel.label
-    await tunnel.stop()
-    if (outcome.fatal) {
-      throw new Error(outcome.reason)
+    if (!shuttingDown && serverState?.exited) {
+      throw new Error('本地生产服务已退出')
     }
-    failuresSinceSuccess += 1
-    warn(`公网入口 ${failedLabel} 已失效：${outcome.reason}`)
-    log('正在自动切换下一个映射工具...')
+    return
+  }
+  await Promise.all(monitorTasks)
+  if (shuttingDown) {
+    return
+  }
+  if (serverState?.exited) {
+    throw new Error('本地生产服务已退出')
+  }
+  printTunnelTable('全部公网入口均已坏掉；本地生产服务仍在运行', options)
+  log('按 Ctrl+C 停止本地生产服务')
+  while (!shuttingDown && !serverState?.exited) {
+    await sleep(1000)
+  }
+  if (!shuttingDown && serverState?.exited) {
+    throw new Error('本地生产服务已退出')
   }
 }
 
@@ -1279,20 +1360,21 @@ async function shutdown(reason) {
   }
   shuttingDown = true
   shutdownPromise = (async () => {
-    const ownsRuntime = lockHeld || Boolean(serverState || activeTunnel)
+    const ownsRuntime = lockHeld || Boolean(serverState || tunnelEntries.size)
     if (!ownsRuntime) {
       return
     }
-    if (reason !== 'server-exit' || serverState || activeTunnel) {
+    if (reason !== 'server-exit' || serverState || tunnelEntries.size) {
       log(`正在停止（${reason}）...`)
     }
-    if (activeTunnel) {
+    const tunnelsToStop = [...tunnelEntries.values()].filter((entry) => entry.tunnel)
+    await Promise.all(tunnelsToStop.map(async (entry) => {
       try {
-        await activeTunnel.stop()
+        await entry.tunnel.stop()
       } catch {
       }
-      activeTunnel = null
-    }
+    }))
+    tunnelEntries.clear()
     for (const child of [...liveChildren]) {
       if (child.exitCode === null && child.signalCode === null) {
         try {
@@ -1365,7 +1447,7 @@ async function main() {
     }
     return
   }
-  await runTunnelLoop(options)
+  await runAllTunnels(options)
 }
 
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {

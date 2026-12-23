@@ -56,9 +56,9 @@ npm run dev
 
 如果前后端部署在不同主机，可用 `NUXT_API_BASE` 指定 Nuxt 代理与服务端渲染访问后端的地址；如确实需要浏览器直连指定后端，则可再设置 `NUXT_PUBLIC_API_BASE`。
 
-## 一键生产启动与公网映射
+## 一键生产启动与多公网入口
 
-项目提供 `scripts/start-production.mjs`，用一条命令完成：重建并启动 Javalin 后端 → 安装依赖（如缺失）并构建 Nuxt 生产包 → 在 `127.0.0.1:3459` 启动生产服务 → 建立公网映射。
+项目提供 `scripts/start-production.mjs`，用一条命令完成：重建并启动 Javalin 后端 → 安装依赖（如缺失）并构建 Nuxt 生产包 → 在 `127.0.0.1:3459` 启动生产服务 → 同时建立全部公网入口。
 
 ```bash
 ./scripts/start-production.mjs
@@ -69,10 +69,12 @@ npm run dev
 - 本机生产端口为 `3459`，后端端口为 `7070`，均只监听 `127.0.0.1`；MySQL `3323` 不会暴露。
 - 自动读取 `.nvmrc`，优先使用已安装的 Node `26.10.0` 构建和运行 Nuxt，可用 `IDOL_NODE_BIN` 覆盖。
 - 启动时自动清理上次异常退出遗留的本地服务、隧道进程与状态锁，并迁移卸载旧的 `com.idolfinder.preview` LaunchAgent。
-- 公网工具按顺序尝试并验证 `/api/health` 与首页：
-  `Tailscale Funnel → Cloudflare Quick Tunnel (QUIC) → ngrok → Pinggy → localhost.run`。
-- 运行期间每 12 秒检查公网健康，连续 2 次失败或隧道进程退出时自动切换下一个工具；全部不可用则每 10 秒重新轮询。
-- 公网地址会打印在终端并写入 `~/Library/Logs/IdolFinder/public-url.txt`，状态记录在 `~/Library/Logs/IdolFinder/production-state.json`；按 `Ctrl+C` 会同时停止本地生产服务与当前隧道。
+- 公网工具全部同时启动并常驻，不会因为其中一个失效而停掉或切换其他入口：
+  `Tailscale Funnel`、`Cloudflare Quick Tunnel (QUIC)`、`ngrok`、`Pinggy`、`localhost.run`。
+- 工具一旦输出公网地址就立即展示，不再用启动阶段的健康检查筛选或关闭隧道。
+- 启动完成后会在终端列出全部入口及其状态：`[可用]`、`[启动失败]`、`[坏掉]`。
+- 运行期间的检查只用于更新状态，不参与切换：隧道进程退出会立即标记为 `坏掉`；连续 2 次公网健康或首页检查失败也会标记为 `坏掉`，之后若恢复则重新标记为 `可用`。
+- 全部链接和状态实时写入 `~/Library/Logs/IdolFinder/public-urls.txt`，完整记录写入 `~/Library/Logs/IdolFinder/production-state.json`；`public-url.txt` 保留为第一个可用地址的兼容入口。按 `Ctrl+C` 会同时停止本地生产服务与全部隧道。
 
 ### 常用选项
 
@@ -85,11 +87,11 @@ npm run dev
 ```
 
 - `--port <端口>`：修改生产端口，`IDOL_PORT` 同效。
-- `--providers <列表>`：自定义隧道顺序，例如省略未登录的 `tailscale`。
+- `--providers <列表>`：选择同时启动的隧道工具，例如省略未登录的 `tailscale`；重复项会自动去重。
 - `--skip-build`：复用已有 `frontend/.output`；修改前后端代码后应去掉该选项。
 - `--no-tunnel`：只启动本机生产服务。
 - `--api-port <端口>`：修改 Javalin 宿主机端口，并写入本次 Nuxt 构建的代理配置。
-- 其他环境变量：`IDOL_NGROK_URL`（设为 `none` 使用随机 ngrok 域名）、`IDOL_NGROK_CONFIG`、`IDOL_CLOUDFLARE_PROTOCOL`（默认 `quic`）、`IDOL_HEALTH_INTERVAL_MS`、`IDOL_HEALTH_FAILURES`。
+- 其他环境变量：`IDOL_NGROK_URL`（设为 `none` 使用随机 ngrok 域名）、`IDOL_NGROK_CONFIG`、`IDOL_CLOUDFLARE_PROTOCOL`（默认 `quic`）、`IDOL_HEALTH_INTERVAL_MS`（状态检查间隔）、`IDOL_HEALTH_FAILURES`（连续失败多少次标记为坏掉）。
 
 ### 隧道工具准备
 
@@ -162,7 +164,7 @@ cd frontend && npm run typecheck && npm run build
 │   └── nuxt.config.ts
 ├── compose.yaml
 ├── scripts/
-│   └── start-production.mjs        # 一键构建、生产启动与多隧道自动切换
+│   └── start-production.mjs        # 一键构建、生产启动与多隧道并发状态管理
 ├── .env.example
 └── README.md
 ```
