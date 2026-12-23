@@ -1,6 +1,8 @@
 package com.idolfinder;
 
 import com.idolfinder.actor.JdbcActorRepository;
+import com.idolfinder.admin.JdbcAdminAuth;
+import com.idolfinder.admin.JdbcAdminCatalog;
 import com.idolfinder.config.AppConfig;
 import com.idolfinder.db.Database;
 import com.idolfinder.home.JdbcHomeRepository;
@@ -27,6 +29,8 @@ public final class Application {
                 new JdbcHomeRepository(database.dataSource()),
                 new JdbcActorRepository(database.dataSource()),
                 new JdbcSearchRepository(database.dataSource()),
+                new JdbcAdminAuth(database.dataSource()),
+                new JdbcAdminCatalog(database.dataSource()),
                 database::close
         );
 

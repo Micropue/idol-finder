@@ -10,7 +10,7 @@ services:
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-idol_finder_dev}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_dev}
     ports:
-      - "${MYSQL_PORT:-3323}:3306"
+      - "127.0.0.1:${MYSQL_PORT:-3323}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
@@ -34,8 +34,9 @@ services:
       DB_USER: ${MYSQL_USER:-idol_finder}
       DB_PASSWORD: ${MYSQL_PASSWORD:-idol_finder_dev}
       CORS_ORIGINS: ${CORS_ORIGINS-http://localhost:3458,http://127.0.0.1:3458}
+      ADMIN_COOKIE_SECURE: ${ADMIN_COOKIE_SECURE:-false}
     ports:
-      - "${API_PORT:-7070}:7070"
+      - "127.0.0.1:${API_PORT:-7070}:7070"
     depends_on:
       db:
         condition: service_healthy

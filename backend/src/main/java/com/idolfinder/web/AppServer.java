@@ -1,6 +1,9 @@
 package com.idolfinder.web;
 
 import com.idolfinder.actor.ActorRepository;
+import com.idolfinder.admin.AdminAuth;
+import com.idolfinder.admin.AdminCatalog;
+import com.idolfinder.admin.AdminRoutes;
 import com.idolfinder.catalog.EntitySlug;
 import com.idolfinder.config.AppConfig;
 import com.idolfinder.db.DatabaseHealth;
@@ -41,8 +44,33 @@ public final class AppServer {
             SearchRepository searchRepository,
             LifecycleEventListener onShutdown
     ) {
+        return create(
+                config,
+                databaseHealth,
+                movieRepository,
+                homeRepository,
+                actorRepository,
+                searchRepository,
+                null,
+                null,
+                onShutdown
+        );
+    }
+
+    public static Javalin create(
+            AppConfig config,
+            DatabaseHealth databaseHealth,
+            MovieRepository movieRepository,
+            HomeRepository homeRepository,
+            ActorRepository actorRepository,
+            SearchRepository searchRepository,
+            AdminAuth adminAuth,
+            AdminCatalog adminCatalog,
+            LifecycleEventListener onShutdown
+    ) {
         return Javalin.create(javalinConfig -> {
             javalinConfig.startup.showJavalinBanner = false;
+            javalinConfig.http.maxRequestSize = 1_000_000L;
 
             if (!config.corsOrigins().isEmpty()) {
                 List<String> origins = config.corsOrigins();
@@ -151,6 +179,15 @@ public final class AppServer {
                     context.status(500).json(new ApiError(500, "搜索失败"));
                 }
             });
+
+            if (adminAuth != null && adminCatalog != null) {
+                AdminRoutes.register(
+                        javalinConfig.routes,
+                        config,
+                        adminAuth,
+                        adminCatalog
+                );
+            }
 
             javalinConfig.routes.exception(EndpointNotFound.class, (ignored, context) -> {
                 context.header("Cache-Control", "no-store");

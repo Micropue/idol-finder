@@ -80,6 +80,16 @@ const cast = (movie.cast ?? []).filter(person => person.slug)
 const relatedMovies = (movie.relatedMovies ?? []).filter(item => item.slug)
 const ratings = (movie.ratings ?? []).filter(rating => rating.sourceName)
 const viewingSources = (movie.viewingSources ?? []).filter(hasSafePlatformLink)
+const castRailRef = ref<HTMLElement | null>(null)
+const relatedRailRef = ref<HTMLElement | null>(null)
+const {
+  isDragging: isCastRailDragging,
+  isScrollable: isCastRailScrollable,
+} = useHorizontalDragScroll(castRailRef)
+const {
+  isDragging: isRelatedRailDragging,
+  isScrollable: isRelatedRailScrollable,
+} = useHorizontalDragScroll(relatedRailRef)
 
 const heroFacts = [
   movie.releaseYear ? `${movie.releaseYear}` : '',
@@ -301,7 +311,14 @@ useSeoMeta({
             <span class="detail-section__meta">{{ cast.length }} 位演职人员</span>
           </header>
 
-          <div class="detail-rail">
+          <div
+            ref="castRailRef"
+            class="detail-rail"
+            :class="{
+              'is-draggable': isCastRailScrollable,
+              'is-dragging': isCastRailDragging,
+            }"
+          >
             <PersonDiscoveryCard
               v-for="person in cast"
               :key="person.id"
@@ -325,7 +342,14 @@ useSeoMeta({
             <span class="detail-section__meta">{{ relatedMovies.length }} 部</span>
           </header>
 
-          <div class="detail-rail detail-rail--movies">
+          <div
+            ref="relatedRailRef"
+            class="detail-rail detail-rail--movies"
+            :class="{
+              'is-draggable': isRelatedRailScrollable,
+              'is-dragging': isRelatedRailDragging,
+            }"
+          >
             <MovieDiscoveryCard
               v-for="item in relatedMovies"
               :key="item.id"
@@ -656,6 +680,12 @@ useSeoMeta({
   gap: 12px;
 }
 
+.source-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
 .rating-card {
   border: 1px solid rgb(255 255 255 / 11%);
   border-radius: 18px;
@@ -734,6 +764,22 @@ useSeoMeta({
 
 .detail-rail::-webkit-scrollbar {
   display: none;
+}
+
+.detail-rail.is-draggable,
+.detail-rail.is-draggable :deep(a) {
+  cursor: grab;
+}
+
+.detail-rail.is-dragging {
+  scroll-snap-type: none;
+  cursor: grabbing;
+  user-select: none;
+}
+
+.detail-rail.is-dragging :deep(*) {
+  cursor: grabbing;
+  user-select: none;
 }
 
 @media (max-width: 820px) {

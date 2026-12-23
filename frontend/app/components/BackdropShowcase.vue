@@ -139,7 +139,7 @@ watch(
 .backdrop-showcase__panel {
   display: grid;
   grid-area: 1 / 1;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 410px);
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: clamp(20px, 3vw, 42px);
   align-items: center;
   min-width: 0;
@@ -264,6 +264,8 @@ watch(
 }
 
 .backdrop-showcase__channels {
+  display: grid;
+  justify-items: start;
   min-width: 0;
   padding-left: clamp(18px, 2.4vw, 30px);
   border-left: 1px solid rgb(255 255 255 / 14%);
@@ -280,13 +282,15 @@ watch(
 }
 
 .backdrop-showcase__channel-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
 }
 
 .backdrop-showcase__channel-item {
-  min-width: 0;
+  display: grid;
+  place-items: center;
 }
 
 .showcase-swap-enter-active {
@@ -348,7 +352,7 @@ watch(
   }
 
   .backdrop-showcase__channel-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    justify-content: flex-start;
   }
 }
 
@@ -384,8 +388,7 @@ watch(
   }
 
   .backdrop-showcase__channel-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+    gap: 11px;
   }
 }
 

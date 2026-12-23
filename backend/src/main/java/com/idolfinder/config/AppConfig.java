@@ -8,7 +8,8 @@ public record AppConfig(
         String dbUrl,
         String dbUser,
         String dbPassword,
-        List<String> corsOrigins
+        List<String> corsOrigins,
+        boolean adminCookieSecure
 ) {
     private static final String DEFAULT_DB_URL =
             "jdbc:mysql://localhost:3306/idol_finder"
@@ -21,13 +22,24 @@ public record AppConfig(
         corsOrigins = List.copyOf(corsOrigins);
     }
 
+    public AppConfig(
+            int port,
+            String dbUrl,
+            String dbUser,
+            String dbPassword,
+            List<String> corsOrigins
+    ) {
+        this(port, dbUrl, dbUser, dbPassword, corsOrigins, false);
+    }
+
     public static AppConfig fromEnvironment() {
         return new AppConfig(
                 parsePort(environment("PORT", "7070")),
                 environment("DB_URL", DEFAULT_DB_URL),
                 environment("DB_USER", "idol_finder"),
                 environment("DB_PASSWORD", "idol_finder_dev"),
-                parseOrigins(environmentAllowEmpty("CORS_ORIGINS", DEFAULT_CORS_ORIGINS))
+                parseOrigins(environmentAllowEmpty("CORS_ORIGINS", DEFAULT_CORS_ORIGINS)),
+                parseBoolean("ADMIN_COOKIE_SECURE", false)
         );
     }
 
@@ -51,6 +63,15 @@ public record AppConfig(
         } catch (NumberFormatException exception) {
             throw new IllegalArgumentException("PORT 必须是整数", exception);
         }
+    }
+
+    private static boolean parseBoolean(String name, boolean fallback) {
+        String value = environment(name, Boolean.toString(fallback));
+        return switch (value.toLowerCase(java.util.Locale.ROOT)) {
+            case "true", "1", "yes" -> true;
+            case "false", "0", "no" -> false;
+            default -> throw new IllegalArgumentException(name + " 必须是 true 或 false");
+        };
     }
 
     private static List<String> parseOrigins(String value) {

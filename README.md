@@ -56,6 +56,60 @@ npm run dev
 
 如果前后端部署在不同主机，可用 `NUXT_API_BASE` 指定 Nuxt 代理与服务端渲染访问后端的地址；如确实需要浏览器直连指定后端，则可再设置 `NUXT_PUBLIC_API_BASE`。
 
+## 一键生产启动与公网映射
+
+项目提供 `scripts/start-production.mjs`，用一条命令完成：重建并启动 Javalin 后端 → 安装依赖（如缺失）并构建 Nuxt 生产包 → 在 `127.0.0.1:3459` 启动生产服务 → 建立公网映射。
+
+```bash
+./scripts/start-production.mjs
+```
+
+默认行为：
+
+- 本机生产端口为 `3459`，后端端口为 `7070`，均只监听 `127.0.0.1`；MySQL `3323` 不会暴露。
+- 自动读取 `.nvmrc`，优先使用已安装的 Node `26.10.0` 构建和运行 Nuxt，可用 `IDOL_NODE_BIN` 覆盖。
+- 启动时自动清理上次异常退出遗留的本地服务、隧道进程与状态锁，并迁移卸载旧的 `com.idolfinder.preview` LaunchAgent。
+- 公网工具按顺序尝试并验证 `/api/health` 与首页：
+  `Tailscale Funnel → Cloudflare Quick Tunnel (QUIC) → ngrok → Pinggy → localhost.run`。
+- 运行期间每 12 秒检查公网健康，连续 2 次失败或隧道进程退出时自动切换下一个工具；全部不可用则每 10 秒重新轮询。
+- 公网地址会打印在终端并写入 `~/Library/Logs/IdolFinder/public-url.txt`，状态记录在 `~/Library/Logs/IdolFinder/production-state.json`；按 `Ctrl+C` 会同时停止本地生产服务与当前隧道。
+
+### 常用选项
+
+```bash
+./scripts/start-production.mjs --port 3461
+./scripts/start-production.mjs --providers cloudflared,ngrok,pinggy
+./scripts/start-production.mjs --skip-build
+./scripts/start-production.mjs --no-tunnel
+./scripts/start-production.mjs --help
+```
+
+- `--port <端口>`：修改生产端口，`IDOL_PORT` 同效。
+- `--providers <列表>`：自定义隧道顺序，例如省略未登录的 `tailscale`。
+- `--skip-build`：复用已有 `frontend/.output`；修改前后端代码后应去掉该选项。
+- `--no-tunnel`：只启动本机生产服务。
+- `--api-port <端口>`：修改 Javalin 宿主机端口，并写入本次 Nuxt 构建的代理配置。
+- 其他环境变量：`IDOL_NGROK_URL`（设为 `none` 使用随机 ngrok 域名）、`IDOL_NGROK_CONFIG`、`IDOL_CLOUDFLARE_PROTOCOL`（默认 `quic`）、`IDOL_HEALTH_INTERVAL_MS`、`IDOL_HEALTH_FAILURES`。
+
+### 隧道工具准备
+
+- `Cloudflare Quick Tunnel`：安装 `cloudflared` 即可，无需登录。
+- `ngrok`：已有登录配置时默认使用固定地址 `https://dwarf-backspace-nineteen.ngrok-free.dev`；设置 `IDOL_NGROK_URL=none` 可改用随机地址。
+- `Tailscale Funnel`：需已登录并预先配置 Funnel 指向同一端口，脚本只复用其入口，不修改持久 Funnel 配置。
+- `Pinggy` 与 `localhost.run`：通过系统 `ssh` 建立反向隧道，无需额外客户端。
+
+公网入口只转发 Nuxt 生产端口，但 `/dashboard` 也会随前台一起暴露。对外使用前请修改初始管理员密码，并在 `.env` 中设置 `ADMIN_COOKIE_SECURE=true` 后重新运行启动脚本。免费隧道地址可能随网络或会话变化，Mac 休眠或断网时也会暂停。
+
+## 管理后台
+
+管理后台使用独立入口 `http://localhost:3458/dashboard`，前台页面不提供入口链接，并禁止搜索引擎收录。初始管理员账号由后端 Flyway 自动迁移创建，凭据由项目管理员单独保管。
+
+- 首次登录后请在“账号安全”中修改密码；新密码至少 8 个字符，修改后现有后台会话会全部失效。
+- 后台使用 Nuxt UI Dashboard，可管理作品、演员与明星、角色、类型、首页 5 部轮播、观看/收听渠道、评分、别名、演职员关系、操作日志及登录密码。
+- 后台接口统一位于 `/api/admin/**`；除登录外均需有效会话，写操作额外校验 CSRF，登录接口带限流与失败锁定。
+- 会话 Cookie 默认有效 8 小时，带有 `HttpOnly` 与 `SameSite=Strict`；登录、修改和删除操作会写入审计日志，不记录密码和会话令牌。
+- 本地 HTTP 开发保持 `ADMIN_COOKIE_SECURE=false`；公网 HTTPS 部署必须设置为 `true`，并限制明文后端端口仅由受信代理访问。
+
 ## 常用命令
 
 ```bash
@@ -86,6 +140,7 @@ cd frontend && npm run typecheck && npm run build
 │   ├── src/main/java/com/idolfinder/
 │   │   ├── Application.java        # 服务入口
 │   │   ├── actor/                  # 明星资料与作品（含角色）
+│   │   ├── admin/                  # 后台认证、内容管理、校验与审计
 │   │   ├── catalog/                # Slug、渠道白名单与安全校验
 │   │   ├── config/                 # 环境变量配置
 │   │   ├── db/                     # HikariCP 与 Flyway 自动迁移
@@ -100,11 +155,14 @@ cd frontend && npm run typecheck && npm run build
 ├── frontend/
 │   ├── app/assets/css/main.css     # Nuxt UI 主题变量
 │   ├── app/components/             # 背景展示、搜索、卡片与平台渠道按钮
-│   ├── app/composables/            # 防抖搜索与 API 地址解析
-│   ├── app/pages/                  # 首页、作品详情与明星详情
+│   ├── app/components/Admin*.vue   # Nuxt UI 后台工作台与管理面板
+│   ├── app/composables/            # 防抖搜索、后台会话与 API 地址解析
+│   ├── app/pages/                  # 首页、作品详情、明星详情与 /dashboard
 │   ├── app/utils/                  # 图片/外链白名单与展示格式化
 │   └── nuxt.config.ts
 ├── compose.yaml
+├── scripts/
+│   └── start-production.mjs        # 一键构建、生产启动与多隧道自动切换
 ├── .env.example
 └── README.md
 ```
@@ -119,6 +177,11 @@ cd frontend && npm run typecheck && npm run build
 | `GET` | `/api/movies/{slug}` | 获取电影/剧集/综艺/歌曲详情、角色、正版渠道及同类型随机推荐（最多 8 条） |
 | `GET` | `/api/actors/{slug}` | 获取明星资料及带角色名的作品列表 |
 | `GET` | `/api/search?q=&page=&pageSize=&type=` | 综合搜索作品、歌曲、明星与角色；`q` 最长 80 字符，`page` 为 1–100，`pageSize` 为 1–24，`type` 支持 `ALL/MOVIE/TV_SERIES/VARIETY/MUSIC/ACTOR/CHARACTER` |
+| `POST` | `/api/admin/auth/login` | 管理员登录并签发后台会话 Cookie |
+| `GET` | `/api/admin/overview` | 后台内容概览与最近操作 |
+| `GET/POST/PUT/DELETE` | `/api/admin/works`、`/api/admin/actors`、`/api/admin/characters`、`/api/admin/genres` | 作品、演员、角色与类型的查询、维护、软删除和恢复 |
+| `GET/PUT` | `/api/admin/home/featured` | 读取或更新首页 5 部轮播及顺序 |
+| `GET` | `/api/admin/logs` | 查询后台操作审计日志 |
 
 ## 环境变量
 
@@ -135,6 +198,7 @@ cd frontend && npm run typecheck && npm run build
 | `CORS_ORIGINS` | `http://localhost:3458,http://127.0.0.1:3458` | 允许跨域的前端地址 |
 | `NUXT_API_BASE` | `http://localhost:7070` | Nuxt 服务端与 `/api/**` 代理访问后端的地址 |
 | `NUXT_PUBLIC_API_BASE` | 空 | 浏览器直连后端时使用；默认走 Nuxt 同源代理 |
+| `ADMIN_COOKIE_SECURE` | `false` | 后台会话 Cookie 是否附加 `Secure`；HTTPS 部署设为 `true` |
 
 后端本地直接运行还支持 `PORT`、`DB_URL`、`DB_USER`、`DB_PASSWORD`。生产部署前请务必替换默认密码并收紧 `CORS_ORIGINS`。
 

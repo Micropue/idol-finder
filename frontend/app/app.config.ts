@@ -1,5 +1,35 @@
 export default defineAppConfig({
   ui: {
+    input: {
+      defaultVariants: {
+        size: 'lg',
+      },
+    },
+    inputNumber: {
+      defaultVariants: {
+        size: 'lg',
+      },
+    },
+    inputTags: {
+      defaultVariants: {
+        size: 'lg',
+      },
+    },
+    select: {
+      defaultVariants: {
+        size: 'lg',
+      },
+    },
+    selectMenu: {
+      defaultVariants: {
+        size: 'lg',
+      },
+    },
+    textarea: {
+      defaultVariants: {
+        size: 'lg',
+      },
+    },
     icons: {
       arrowDown: 'i-mdi-arrow-down',
       arrowLeft: 'i-mdi-arrow-left',

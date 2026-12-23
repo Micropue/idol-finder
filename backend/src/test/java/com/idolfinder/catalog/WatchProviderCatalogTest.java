@@ -9,39 +9,55 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class WatchProviderCatalogTest {
     @Test
-    void acceptsAllOfficialProvidersAndNormalizesTheirMetadata() {
-        record ProviderCase(String code, String name, String url) {
+    void acceptsAllConfiguredProvidersAndNormalizesTheirMetadata() {
+        record ProviderCase(
+                String code,
+                String name,
+                String url,
+                String resourceType,
+                String region
+        ) {
         }
 
         List<ProviderCase> providers = List.of(
-                new ProviderCase("IQIYI", "爱奇艺", "https://www.iqiyi.com/"),
-                new ProviderCase("TENCENT_VIDEO", "腾讯视频", "https://v.qq.com/"),
-                new ProviderCase("YOUKU", "优酷", "https://www.youku.com/"),
-                new ProviderCase("MGTV", "芒果TV", "https://www.mgtv.com/"),
-                new ProviderCase("BILIBILI", "哔哩哔哩", "https://www.bilibili.com/"),
-                new ProviderCase("QQ_MUSIC", "QQ音乐", "https://y.qq.com/"),
-                new ProviderCase("NETEASE_MUSIC", "网易云音乐", "https://music.163.com/")
+                new ProviderCase(
+                        "IQIYI", "爱奇艺", "https://www.iqiyi.com/", "STREAM", "中国大陆"),
+                new ProviderCase(
+                        "TENCENT_VIDEO", "腾讯视频", "https://v.qq.com/", "STREAM", "中国大陆"),
+                new ProviderCase(
+                        "YOUKU", "优酷", "https://www.youku.com/", "STREAM", "中国大陆"),
+                new ProviderCase(
+                        "MGTV", "芒果TV", "https://www.mgtv.com/", "STREAM", "中国大陆"),
+                new ProviderCase(
+                        "ATLANTIC", "Atlantic", "https://atlantic.bz/", "SOURCE_SEARCH", "全球"),
+                new ProviderCase(
+                        "BILIBILI", "哔哩哔哩", "https://www.bilibili.com/", "STREAM", "中国大陆"),
+                new ProviderCase(
+                        "QQ_MUSIC", "QQ音乐", "https://y.qq.com/", "LISTEN", "中国大陆"),
+                new ProviderCase(
+                        "NETEASE_MUSIC", "网易云音乐", "https://music.163.com/", "LISTEN", "中国大陆")
         );
 
         for (ProviderCase provider : providers) {
             assertThat(WatchProviderCatalog.sanitize(
                     " " + provider.code().toLowerCase() + " ",
                     provider.url(),
-                    " stream ",
-                    " 中国大陆 "
+                    " " + provider.resourceType().toLowerCase() + " ",
+                    " " + provider.region() + " "
             )).contains(new ViewingSource(
                     provider.name(),
                     provider.code(),
                     provider.url(),
-                    "STREAM",
-                    "中国大陆"
+                    provider.resourceType(),
+                    provider.region()
             ));
         }
     }
 
     @Test
     void acceptsAllAllowedResourceTypesAndExactOrSubdomainHosts() {
-        for (String resourceType : List.of("STREAM", "RENT", "BUY", "SEARCH", "LISTEN")) {
+        for (String resourceType : List.of(
+                "STREAM", "RENT", "BUY", "SEARCH", "LISTEN", "SOURCE_SEARCH")) {
             assertThat(WatchProviderCatalog.sanitize(
                     "IQIYI",
                     "https://iqiyi.com/album/123",
@@ -67,6 +83,18 @@ class WatchProviderCatalogTest {
                 "STREAM",
                 "中国大陆"
         )).isPresent();
+        assertThat(WatchProviderCatalog.sanitize(
+                "atlantic",
+                "https://atlantic.bz/search?q=demo",
+                "source_search",
+                "全球"
+        )).contains(new ViewingSource(
+                "Atlantic",
+                "ATLANTIC",
+                "https://atlantic.bz/search?q=demo",
+                "SOURCE_SEARCH",
+                "全球"
+        ));
     }
 
     @Test
@@ -94,6 +122,18 @@ class WatchProviderCatalogTest {
                 "https://v.qq.com/x/search/?q=%E6%98%9F%E9%99%85%E7%A9%BF%E8%B6%8A&from=search",
                 "SEARCH",
                 "中国大陆"
+        ));
+        assertThat(WatchProviderCatalog.sanitize(
+                "ATLANTIC",
+                "https://atlantic.bz/search?q=星际穿越",
+                "SOURCE_SEARCH",
+                "全球"
+        )).contains(new ViewingSource(
+                "Atlantic",
+                "ATLANTIC",
+                "https://atlantic.bz/search?q=%E6%98%9F%E9%99%85%E7%A9%BF%E8%B6%8A",
+                "SOURCE_SEARCH",
+                "全球"
         ));
         assertThat(WatchProviderCatalog.normalizeHttpsUrl(
                 "https://cdn.example.com/路径/作品?q=中文",

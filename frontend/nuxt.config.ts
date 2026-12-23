@@ -8,6 +8,7 @@ export default defineNuxtConfig({
   devServer: {
     host: '0.0.0.0',
     port: 3458,
+    allowedHosts: true
   },
   modules: ['@nuxt/ui'],
   css: [
@@ -32,6 +33,7 @@ export default defineNuxtConfig({
   colorMode: {
     preference: 'dark',
     fallback: 'dark',
+    storageKey: 'idol-finder-color-mode',
   },
   runtimeConfig: {
     apiBase: backendBaseUrl,
@@ -40,6 +42,12 @@ export default defineNuxtConfig({
     },
   },
   routeRules: {
+    '/dashboard': {
+      ssr: false,
+      headers: {
+        'X-Robots-Tag': 'noindex, nofollow',
+      },
+    },
     '/api/**': {
       proxy: `${backendBaseUrl}/api/**`,
     },

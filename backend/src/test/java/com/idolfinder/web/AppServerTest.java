@@ -290,6 +290,7 @@ class AppServerTest {
                     .contains("\"originalName\":\"Leonardo DiCaprio\"")
                     .contains("\"gender\":null")
                     .contains("\"birthDate\":null")
+                    .contains("\"deathDate\":null")
                     .contains("\"biography\":null")
                     .contains("\"occupations\":[\"演员\"]")
                     .contains("\"knownFor\":\"盗梦空间\"")
@@ -871,6 +872,7 @@ class AppServerTest {
                 "莱昂纳多·迪卡普里奥",
                 "Leonardo DiCaprio",
                 "https://image.tmdb.org/t/p/w300/actor.jpg",
+                null,
                 null,
                 null,
                 null,

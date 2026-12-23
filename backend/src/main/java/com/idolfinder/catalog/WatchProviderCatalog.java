@@ -13,7 +13,7 @@ public final class WatchProviderCatalog {
     private static final int MAX_URL_LENGTH = 2048;
     private static final int MAX_REGION_LENGTH = 100;
     private static final Set<String> RESOURCE_TYPES =
-            Set.of("STREAM", "RENT", "BUY", "SEARCH", "LISTEN");
+            Set.of("STREAM", "RENT", "BUY", "SEARCH", "LISTEN", "SOURCE_SEARCH");
     private static final Map<String, Provider> PROVIDERS = createProviders();
 
     private WatchProviderCatalog() {
@@ -54,6 +54,12 @@ public final class WatchProviderCatalog {
     public static Optional<Provider> find(String platformCode) {
         String normalized = normalizeToken(platformCode);
         return Optional.ofNullable(PROVIDERS.get(normalized));
+    }
+
+    public static List<Provider> all() {
+        return PROVIDERS.values().stream()
+                .sorted((left, right) -> left.name().compareTo(right.name()))
+                .toList();
     }
 
     static Optional<String> normalizeHttpsUrl(String value, Set<String> allowedHosts) {
@@ -139,6 +145,7 @@ public final class WatchProviderCatalog {
                 new Provider("TENCENT_VIDEO", "腾讯视频", Set.of("v.qq.com")),
                 new Provider("YOUKU", "优酷", Set.of("youku.com")),
                 new Provider("MGTV", "芒果TV", Set.of("mgtv.com")),
+                new Provider("ATLANTIC", "Atlantic", Set.of("atlantic.bz")),
                 new Provider("BILIBILI", "哔哩哔哩", Set.of("bilibili.com")),
                 new Provider("QQ_MUSIC", "QQ音乐", Set.of("y.qq.com")),
                 new Provider("NETEASE_MUSIC", "网易云音乐", Set.of("music.163.com"))

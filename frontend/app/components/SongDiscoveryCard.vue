@@ -4,6 +4,7 @@ import {
   actorPathBySlug,
   imagePlaceholderUrl,
   safeImageUrl,
+  songPathBySlug,
 } from '~/utils/media'
 
 const props = defineProps<{
@@ -16,6 +17,7 @@ const coverPlaceholderFailed = ref(false)
 const coverImage = ref<HTMLImageElement | null>(null)
 const safeCoverUrl = computed(() => safeImageUrl(props.song.posterUrl))
 const coverPlaceholderUrl = computed(() => imagePlaceholderUrl(safeCoverUrl.value))
+const songHref = computed(() => songPathBySlug(props.song.slug))
 const artists = computed(() =>
   (props.song.artists ?? []).filter(artist => artist.name?.trim()),
 )
@@ -39,6 +41,11 @@ onMounted(() => {
 
 <template>
   <article class="song-card">
+    <NuxtLink
+      :to="songHref"
+      class="song-card__main-link"
+      :aria-label="`查看歌曲《${song.title}》详情`"
+    />
     <div class="song-card__cover">
       <img
         v-if="coverPlaceholderUrl && !coverFailed && !coverPlaceholderFailed"
@@ -103,10 +110,25 @@ onMounted(() => {
 
 <style scoped>
 .song-card {
+  position: relative;
   display: block;
   flex: 0 0 clamp(176px, 17vw, 220px);
   min-width: 0;
   scroll-snap-align: start;
+}
+
+.song-card__main-link {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 20px;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.song-card__main-link:focus-visible {
+  outline: 2px solid rgb(215 235 255 / 86%);
+  outline-offset: 3px;
 }
 
 .song-card__cover {
@@ -127,7 +149,8 @@ onMounted(() => {
     transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.song-card:hover .song-card__cover {
+.song-card:hover .song-card__cover,
+.song-card:focus-within .song-card__cover {
   border-color: rgb(255 255 255 / 24%);
   transform: translateY(-3px);
 }
@@ -152,7 +175,8 @@ onMounted(() => {
   transform: scale(1);
 }
 
-.song-card:hover .song-card__image.is-loaded {
+.song-card:hover .song-card__image.is-loaded,
+.song-card:focus-within .song-card__image.is-loaded {
   transform: scale(1.04);
 }
 
@@ -219,6 +243,8 @@ onMounted(() => {
 }
 
 .song-card__artist {
+  position: relative;
+  z-index: 2;
   border-radius: 4px;
   outline: none;
   color: inherit;
@@ -276,7 +302,9 @@ onMounted(() => {
   }
 
   .song-card:hover .song-card__cover,
-  .song-card:hover .song-card__image.is-loaded {
+  .song-card:focus-within .song-card__cover,
+  .song-card:hover .song-card__image.is-loaded,
+  .song-card:focus-within .song-card__image.is-loaded {
     transform: none;
   }
 }

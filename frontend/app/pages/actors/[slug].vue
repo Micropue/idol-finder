@@ -3,6 +3,7 @@ import type { ActorDetail } from '~/types/catalog'
 import {
   actorPathBySlug,
   displayInitial,
+  formatAge,
   formatFullDate,
   formatGender,
   imagePlaceholderUrl,
@@ -70,11 +71,17 @@ onMounted(() => {
 
 const occupations = (actor.occupations ?? []).filter(Boolean)
 const movies = (actor.movies ?? []).filter(movie => movie.slug)
+const age = formatAge(actor.birthDate, actor.deathDate)
+const birthFact = actor.birthDate
+  ? actor.deathDate
+    ? `${formatFullDate(actor.birthDate)} – ${formatFullDate(actor.deathDate)}${age ? `，${age}` : ''}`
+    : `${age ? `${age}，` : ''}出生于 ${formatFullDate(actor.birthDate)}`
+  : ''
 
 const profileFacts = [
   actor.movieCount > 0 ? `已收录 ${actor.movieCount} 项作品` : '',
   actor.knownFor ? `代表作《${actor.knownFor}》` : '',
-  actor.birthDate ? `出生于 ${formatFullDate(actor.birthDate)}` : '',
+  birthFact,
   actor.countryRegion ?? '',
   formatGender(actor.gender),
 ].filter(Boolean)

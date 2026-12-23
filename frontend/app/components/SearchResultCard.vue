@@ -7,6 +7,7 @@ import {
   imagePlaceholderUrl,
   moviePathBySlug,
   safeImageUrl,
+  songPathBySlug,
 } from '~/utils/media'
 import { computed, onMounted, ref, useId, watch } from 'vue'
 
@@ -56,6 +57,9 @@ const artists = computed(() => (
 ))
 
 const directHref = computed(() => {
+  if (isMusic.value && props.item.slug) {
+    return songPathBySlug(props.item.slug)
+  }
   if (isMedia.value && props.item.slug) {
     return moviePathBySlug(props.item.slug)
   }
@@ -372,7 +376,6 @@ onMounted(() => {
 
 .result-card__body {
   position: relative;
-  z-index: 1;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -476,6 +479,8 @@ onMounted(() => {
 }
 
 .result-card__inline-link {
+  position: relative;
+  z-index: 4;
   border-radius: 4px;
   outline: none;
   color: rgb(255 255 255 / 90%);

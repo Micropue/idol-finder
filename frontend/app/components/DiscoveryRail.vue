@@ -9,6 +9,11 @@ const props = defineProps<{
 const trackRef = ref<HTMLElement | null>(null)
 const canScrollLeft = ref(false)
 const canScrollRight = ref(false)
+const {
+  isDragging,
+  isScrollable,
+  updateScrollable,
+} = useHorizontalDragScroll(trackRef)
 let resizeObserver: ResizeObserver | null = null
 
 const headingId = computed(() => `${props.railId}-title`)
@@ -18,6 +23,7 @@ function updateScrollState() {
   const track = trackRef.value
   if (!track) return
 
+  updateScrollable()
   const maxScrollLeft = Math.max(0, track.scrollWidth - track.clientWidth)
   canScrollLeft.value = track.scrollLeft > 2
   canScrollRight.value = track.scrollLeft < maxScrollLeft - 2
@@ -99,6 +105,10 @@ onBeforeUnmount(() => {
     <div
       ref="trackRef"
       class="discovery-rail__track"
+      :class="{
+        'is-draggable': isScrollable,
+        'is-dragging': isDragging,
+      }"
       role="region"
       :aria-label="trackLabel"
       tabindex="0"
@@ -223,6 +233,22 @@ onBeforeUnmount(() => {
 .discovery-rail__track:focus-visible {
   outline: 2px solid rgb(215 235 255 / 62%);
   outline-offset: 4px;
+}
+
+.discovery-rail__track.is-draggable,
+.discovery-rail__track.is-draggable :deep(a) {
+  cursor: grab;
+}
+
+.discovery-rail__track.is-dragging {
+  scroll-snap-type: none;
+  cursor: grabbing;
+  user-select: none;
+}
+
+.discovery-rail__track.is-dragging :deep(*) {
+  cursor: grabbing;
+  user-select: none;
 }
 
 @media (max-width: 640px) {

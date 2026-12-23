@@ -147,6 +147,7 @@ export interface ActorDetail {
   photoUrl: string | null;
   gender: string | null;
   birthDate: string | null;
+  deathDate: string | null;
   countryRegion: string | null;
   occupations: string[];
   biography: string | null;

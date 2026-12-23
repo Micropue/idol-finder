@@ -5,6 +5,7 @@ import {
   imagePlaceholderUrl,
   moviePathBySlug,
   safeImageUrl,
+  songPathBySlug,
 } from '~/utils/media'
 
 const props = defineProps<{
@@ -18,6 +19,14 @@ const posterPlaceholderFailed = ref(false)
 const posterImage = ref<HTMLImageElement | null>(null)
 const safePosterUrl = computed(() => safeImageUrl(props.movie.posterUrl))
 const posterPlaceholderUrl = computed(() => imagePlaceholderUrl(safePosterUrl.value))
+const isMusic = computed(() => (
+  String(props.movie.mediaType ?? '').toUpperCase() === 'MUSIC'
+))
+const targetHref = computed(() => (
+  isMusic.value
+    ? songPathBySlug(props.movie.slug)
+    : moviePathBySlug(props.movie.slug)
+))
 
 watch(
   safePosterUrl,
@@ -38,8 +47,9 @@ onMounted(() => {
 
 <template>
   <NuxtLink
-    :to="moviePathBySlug(movie.slug)"
+    :to="targetHref"
     class="movie-card"
+    :class="{ 'movie-card--music': isMusic }"
   >
     <div class="movie-card__poster">
       <img
@@ -57,7 +67,7 @@ onMounted(() => {
         v-if="safePosterUrl && !posterFailed"
         ref="posterImage"
         :src="safePosterUrl"
-        :alt="`${movie.title}海报`"
+        :alt="isMusic ? `${movie.title}封面` : `${movie.title}海报`"
         class="movie-card__image"
         :class="{ 'is-loaded': posterLoaded }"
         width="300"
@@ -68,7 +78,7 @@ onMounted(() => {
         @error="posterFailed = true"
       >
       <span v-else class="movie-card__fallback" aria-hidden="true">
-        <UIcon name="i-mdi-movie-open-outline" />
+        <UIcon :name="isMusic ? 'i-mdi-music-note' : 'i-mdi-movie-open-outline'" />
       </span>
       <div class="movie-card__sheen" aria-hidden="true" />
     </div>
@@ -89,7 +99,7 @@ onMounted(() => {
         {{ formatMediaType(movie.mediaType) }}
       </p>
       <p v-if="roleName" class="movie-card__role" :title="roleName">
-        饰 {{ roleName }}
+        {{ isMusic ? '演唱' : '饰' }} {{ roleName }}
       </p>
     </div>
   </NuxtLink>
@@ -124,6 +134,10 @@ onMounted(() => {
   transition:
     border-color 220ms ease,
     transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.movie-card--music .movie-card__poster {
+  aspect-ratio: 1;
 }
 
 .movie-card__image {

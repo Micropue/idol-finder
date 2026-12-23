@@ -30,11 +30,12 @@ public final class JdbcMovieRepository implements MovieRepository {
                 logo_url,
                 YEAR(release_date) AS release_year
             FROM movies
-            WHERE media_type = 'MOVIE'
-              AND deleted_at IS NULL
-              AND backdrop_url IS NOT NULL
-              AND backdrop_url <> ''
-            ORDER BY id ASC
+            JOIN home_featured_movies hm ON hm.movie_id = movies.id
+            WHERE movies.media_type = 'MOVIE'
+              AND movies.deleted_at IS NULL
+              AND movies.backdrop_url IS NOT NULL
+              AND movies.backdrop_url <> ''
+            ORDER BY hm.sort_order ASC, movies.id ASC
             LIMIT ?
             """;
 

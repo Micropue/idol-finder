@@ -6,6 +6,10 @@ export function actorPathBySlug(slug: string): string {
   return `/actors/${encodeURIComponent(slug)}`;
 }
 
+export function songPathBySlug(slug: string): string {
+  return `/songs/${encodeURIComponent(slug)}`;
+}
+
 export function formatMediaType(mediaType?: string | null): string {
   switch (mediaType) {
     case 'MOVIE':
@@ -38,6 +42,41 @@ export function formatFullDate(value?: string | null): string {
   return `${match[1]} 年 ${Number(match[2])} 月 ${Number(match[3])} 日`;
 }
 
+function parseCatalogDate(value?: string | null): Date | null {
+  const match = value?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    Number.isNaN(date.getTime())
+    || date.getUTCFullYear() !== year
+    || date.getUTCMonth() !== month - 1
+    || date.getUTCDate() !== day
+  ) return null;
+  return date;
+}
+
+export function formatAge(
+  birthValue?: string | null,
+  deathValue?: string | null,
+  referenceDate = new Date(),
+): string {
+  const birthDate = parseCatalogDate(birthValue);
+  const endDate = deathValue ? parseCatalogDate(deathValue) : referenceDate;
+  if (!birthDate || !endDate || birthDate > endDate) return '';
+  let age = endDate.getUTCFullYear() - birthDate.getUTCFullYear();
+  const beforeBirthday = endDate.getUTCMonth() < birthDate.getUTCMonth()
+    || (
+      endDate.getUTCMonth() === birthDate.getUTCMonth()
+      && endDate.getUTCDate() < birthDate.getUTCDate()
+    );
+  if (beforeBirthday) age -= 1;
+  if (age < 0 || age > 150) return '';
+  return deathValue ? `享年 ${age} 岁` : `${age} 岁`;
+}
+
 export function formatDurationSeconds(seconds?: number | null): string {
   if (!seconds || seconds <= 0) return '';
   const minutes = Math.floor(seconds / 60);
@@ -63,6 +102,8 @@ export function formatResourceType(resourceType?: string | null): string {
       return '官方站内搜索';
     case 'LISTEN':
       return '官方音乐搜索';
+    case 'SOURCE_SEARCH':
+      return '片源搜索';
     default:
       return '官方入口';
   }

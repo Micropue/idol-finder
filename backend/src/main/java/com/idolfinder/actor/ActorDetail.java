@@ -10,6 +10,7 @@ public record ActorDetail(
         String photoUrl,
         String gender,
         String birthDate,
+        String deathDate,
         String countryRegion,
         List<String> occupations,
         String biography,

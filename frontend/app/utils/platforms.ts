@@ -5,6 +5,7 @@ export type PlatformKey =
   | 'TENCENT_VIDEO'
   | 'YOUKU'
   | 'MGTV'
+  | 'ATLANTIC'
   | 'BILIBILI'
   | 'QQ_MUSIC'
   | 'NETEASE_MUSIC'
@@ -50,6 +51,14 @@ const PLATFORM_LIST: PlatformTheme[] = [
     contrast: '#190900',
     hosts: ['mgtv.com'],
     icon: '/platforms/mgtv.png',
+  },
+  {
+    key: 'ATLANTIC',
+    name: 'Atlantic',
+    color: '#4fe0fb',
+    contrast: '#04141a',
+    hosts: ['atlantic.bz'],
+    icon: '/platforms/atlantic.svg',
   },
   {
     key: 'BILIBILI',

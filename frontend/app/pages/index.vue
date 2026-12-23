@@ -22,11 +22,13 @@ const NARROW_SEARCH_QUERY = '(max-width: 640px)'
 const apiBase = useApiBase()
 const { data: featuredMovies } = await useFetch<FeaturedMoviesResponse>('/api/movies/featured', {
   baseURL: apiBase,
+  key: 'home-featured-movies',
   default: () => ({ items: [] }),
 })
 
 const { data: homeDiscovery } = await useFetch<HomeDiscoveryResponse>('/api/home/discovery', {
   baseURL: apiBase,
+  key: 'home-discovery',
   default: () => ({
     popularActors: [],
     popularSongs: [],
@@ -70,9 +72,10 @@ const leavingBackground = ref<number | null>(null)
 const searchQuery = useHomeSearchQuery()
 const isSearchComposing = ref(false)
 const isNavbarBrandHidden = useNavbarBrandHidden()
+const isSearchActive = computed(() => normalizeSearchQuery(searchQuery.value).length > 0)
 const searchSlotRef = ref<HTMLDivElement | null>(null)
 const searchSurfaceRef = ref<HTMLDivElement | null>(null)
-const isSearchDocked = ref(false)
+const isSearchDocked = ref(isSearchActive.value)
 const isSearchFixed = ref(false)
 const dockGeometry = ref<SearchGeometry | null>(null)
 const searchFixedStyle = ref<Record<string, string>>({})
@@ -85,7 +88,6 @@ let isMounted = false
 const preloadedLogoUrls = new Set<string>()
 const preloadedLogos: HTMLImageElement[] = []
 
-const isSearchActive = computed(() => normalizeSearchQuery(searchQuery.value).length > 0)
 const currentBackgroundIndex = computed(() =>
   backgroundMovies.value.length > 0 ? activeBackground.value % backgroundMovies.value.length : 0,
 )
@@ -243,6 +245,26 @@ async function dockSearch() {
   }
 }
 
+function snapSearchToDock() {
+  const geometry = measureDockGeometry()
+  if (!geometry) {
+    isSearchDocked.value = false
+    isSearchFixed.value = false
+    dockGeometry.value = null
+    searchFixedStyle.value = {}
+    syncNavbarBrandVisibility()
+    return
+  }
+
+  searchAnimation?.cancel()
+  searchAnimation = null
+  isSearchDocked.value = true
+  syncNavbarBrandVisibility()
+  dockGeometry.value = geometry
+  isSearchFixed.value = true
+  searchFixedStyle.value = rectToStyle(geometry)
+}
+
 async function undockSearch() {
   const element = searchSurfaceRef.value
   const slot = searchSlotRef.value
@@ -356,9 +378,9 @@ onMounted(() => {
   startBackgroundRotation()
   preloadFeaturedLogos()
   window.addEventListener('resize', updateDockPosition)
+  if (isSearchActive.value) snapSearchToDock()
   void nextTick(() => {
     observeNavbar()
-    if (isSearchActive.value) void dockSearch()
   })
 })
 
@@ -629,6 +651,11 @@ useSeoMeta({
 <style scoped>
 .home-page {
   background: #000;
+}
+
+.home-page.is-search-active.page-enter-from main,
+.home-page.is-search-active.page-leave-to main {
+  transform: none;
 }
 
 .home-backdrop {
