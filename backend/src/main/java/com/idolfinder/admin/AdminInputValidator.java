@@ -65,6 +65,56 @@ final class AdminInputValidator {
         return status;
     }
 
+    static String normalizeFilterText(String rawValue, int maxLength, String label) {
+        String normalized = optionalText(rawValue, maxLength, label, false);
+        if (normalized == null) {
+            return "";
+        }
+        return Normalizer.normalize(normalized, Normalizer.Form.NFKC).strip();
+    }
+
+    static String normalizeSort(
+            String rawSort,
+            List<String> allowedSorts,
+            String defaultSort
+    ) {
+        if (rawSort == null || rawSort.isBlank()) {
+            return defaultSort;
+        }
+        String normalized = rawSort.strip().toLowerCase(Locale.ROOT);
+        if (!allowedSorts.contains(normalized)) {
+            throw AdminException.badRequest("排序参数无效");
+        }
+        return normalized;
+    }
+
+    static String normalizeGenderFilter(String rawGender) {
+        String normalized = normalizeFilterText(rawGender, 16, "性别筛选")
+                .toUpperCase(Locale.ROOT);
+        if (normalized.isEmpty() || "UNSPECIFIED".equals(normalized)) {
+            return normalized;
+        }
+        if (!GENDERS.contains(normalized)) {
+            throw AdminException.badRequest("性别筛选无效");
+        }
+        return normalized;
+    }
+
+    static String normalizeLogDate(String rawDate, String label) {
+        if (rawDate == null || rawDate.isBlank()) {
+            return "";
+        }
+        try {
+            LocalDate date = LocalDate.parse(rawDate.strip());
+            if (date.getYear() < 2000 || date.getYear() > 2100) {
+                throw AdminException.badRequest(label + "超出允许范围");
+            }
+            return date.toString();
+        } catch (DateTimeParseException exception) {
+            throw AdminException.badRequest(label + "必须为 YYYY-MM-DD 格式");
+        }
+    }
+
     static void validatePage(int page, int pageSize, int maxPageSize) {
         if (page < 1 || page > 100_000 || pageSize < 1 || pageSize > maxPageSize) {
             throw AdminException.badRequest("分页参数无效");

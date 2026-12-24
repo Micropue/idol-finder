@@ -62,6 +62,21 @@ export const ADMIN_ACTION_LABELS: Record<string, string> = {
   PASSWORD_CHANGE: '修改密码',
 }
 
+export const ADMIN_ENTITY_LABELS: Record<string, string> = {
+  WORK: '作品',
+  ACTOR: '演员与明星',
+  CHARACTER: '角色',
+  GENRE: '类型',
+  HOME_FEATURED: '首页轮播',
+  AUTH: '登录认证',
+  USER: '账号',
+}
+
+export function adminEntityLabel(value?: string | null): string {
+  if (!value) return '其他'
+  return ADMIN_ENTITY_LABELS[value] ?? value
+}
+
 export function adminSectionKey(value: unknown): AdminSectionKey {
   const raw = Array.isArray(value) ? value[0] : value
   return ADMIN_SECTION_KEYS.includes(raw as AdminSectionKey)

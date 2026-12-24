@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import type {
+  AdminFilterChip,
   AdminMediaType,
   AdminPage,
+  AdminRemoteOption,
   AdminWorkSummary,
 } from '~/types/admin'
 import { adminErrorMessage, useAdminAuth } from '~/composables/useAdminAuth'
@@ -18,6 +20,79 @@ interface PendingAction {
   item: AdminWorkSummary
 }
 
+type StatusFilter = 'active' | 'deleted' | 'all'
+type AssetFilter =
+  | 'ALL'
+  | 'HAS_POSTER'
+  | 'MISSING_POSTER'
+  | 'HAS_BACKDROP'
+  | 'MISSING_BACKDROP'
+type FeaturedFilter = 'ALL' | 'true' | 'false'
+type WorkSort =
+  | 'updated_desc'
+  | 'updated_asc'
+  | 'release_desc'
+  | 'release_asc'
+  | 'title_asc'
+  | 'title_desc'
+  | 'cast_desc'
+  | 'source_desc'
+
+interface WorkFilterState {
+  q: string
+  mediaType: 'ALL' | AdminMediaType
+  status: StatusFilter
+  genreId: number
+  actorId: number | null
+  provider: string
+  yearFrom: string
+  yearTo: string
+  asset: AssetFilter
+  featured: FeaturedFilter
+  sort: WorkSort
+}
+
+interface WorkSnapshot {
+  q: string
+  mediaType: 'ALL' | AdminMediaType
+  status: StatusFilter
+  genreId: number
+  actorId: number | null
+  provider: string
+  yearFrom: number | null
+  yearTo: number | null
+  asset: AssetFilter
+  featured: FeaturedFilter
+  sort: WorkSort
+}
+
+interface AppliedWorkFilters extends WorkSnapshot {
+  page: number
+}
+
+function createDefaultFilters(): WorkFilterState {
+  return {
+    q: '',
+    mediaType: 'ALL',
+    status: 'active',
+    genreId: 0,
+    actorId: null,
+    provider: 'ALL',
+    yearFrom: '',
+    yearTo: '',
+    asset: 'ALL',
+    featured: 'ALL',
+    sort: 'updated_desc',
+  }
+}
+
+function parseYear(value: string): number | null {
+  const text = value.trim()
+  if (!/^\d{4}$/.test(text)) return null
+  const year = Number(text)
+  return year >= 1800 && year <= 2200 ? year : null
+}
+
 const emit = defineEmits<{
   changed: []
 }>()
@@ -26,13 +101,19 @@ const toast = useToast()
 const { adminRequest } = useAdminAuth()
 const { meta, loadMeta } = useAdminMeta()
 
-const query = ref('')
-const mediaType = ref<'ALL' | AdminMediaType>('ALL')
-const status = ref<'active' | 'deleted' | 'all'>('active')
-const applied = reactive({
+const filters = reactive<WorkFilterState>(createDefaultFilters())
+const applied = reactive<AppliedWorkFilters>({
   q: '',
-  mediaType: 'ALL' as 'ALL' | AdminMediaType,
-  status: 'active' as 'active' | 'deleted' | 'all',
+  mediaType: 'ALL',
+  status: 'active',
+  genreId: 0,
+  actorId: null,
+  provider: 'ALL',
+  yearFrom: null,
+  yearTo: null,
+  asset: 'ALL',
+  featured: 'ALL',
+  sort: 'updated_desc',
   page: 1,
 })
 const result = ref<AdminPage<AdminWorkSummary>>({
@@ -48,7 +129,9 @@ const editorOpen = ref(false)
 const editingId = ref<number | null>(null)
 const pending = ref<PendingAction | null>(null)
 const actionLoading = ref(false)
-let searchTimer: ReturnType<typeof setTimeout> | undefined
+const actorFilterLabel = ref('')
+let filterTimer: ReturnType<typeof setTimeout> | undefined
+let requestToken = 0
 
 const mediaTypeOptions = computed(() => [
   { value: 'ALL', label: '全部类型' },
@@ -59,10 +142,60 @@ const mediaTypeOptions = computed(() => [
     })),
 ])
 
-const statusOptions = [
+const genreOptions = computed(() => [
+  { value: 0, label: '全部题材' },
+  ...(meta.value?.genres ?? []).map(genre => ({
+    value: genre.id,
+    label: genre.name,
+  })),
+])
+
+const providerOptions = computed(() => [
+  { value: 'ALL', label: '全部观看渠道' },
+  ...(meta.value?.providers ?? []).map(provider => ({
+    value: provider.key,
+    label: provider.name,
+  })),
+])
+
+const statusOptions: { value: StatusFilter; label: string }[] = [
   { value: 'active', label: '正常' },
   { value: 'deleted', label: '已删除' },
   { value: 'all', label: '全部状态' },
+]
+
+const ASSET_LABELS: Record<AssetFilter, string> = {
+  ALL: '全部素材',
+  HAS_POSTER: '有竖版海报',
+  MISSING_POSTER: '缺少竖版海报',
+  HAS_BACKDROP: '有横版背景',
+  MISSING_BACKDROP: '缺少横版背景',
+}
+
+const assetOptions: { value: AssetFilter; label: string }[] = (
+  Object.keys(ASSET_LABELS) as AssetFilter[]
+).map(value => ({
+  value,
+  label: value === 'ALL'
+    ? ASSET_LABELS[value]
+    : `素材：${ASSET_LABELS[value]}`,
+}))
+
+const featuredOptions: { value: FeaturedFilter; label: string }[] = [
+  { value: 'ALL', label: '全部轮播状态' },
+  { value: 'true', label: '轮播：仅首页' },
+  { value: 'false', label: '轮播：未入选' },
+]
+
+const sortOptions: { value: WorkSort; label: string }[] = [
+  { value: 'updated_desc', label: '排序：最近更新' },
+  { value: 'updated_asc', label: '排序：最早更新' },
+  { value: 'release_desc', label: '排序：上映年份↓' },
+  { value: 'release_asc', label: '排序：上映年份↑' },
+  { value: 'title_asc', label: '排序：名称 A→Z' },
+  { value: 'title_desc', label: '排序：名称 Z→A' },
+  { value: 'cast_desc', label: '排序：演职员最多' },
+  { value: 'source_desc', label: '排序：渠道最多' },
 ]
 
 const actionOpen = computed({
@@ -83,7 +216,91 @@ const actionMessage = computed(() => {
     : `确认恢复《${title}》吗？恢复后作品将重新出现在前台。`
 })
 
+const activeChips = computed<AdminFilterChip[]>(() => {
+  const chips: AdminFilterChip[] = []
+  if (applied.q) {
+    chips.push({ key: 'q', label: `关键词：${applied.q}` })
+  }
+  if (applied.status !== 'active') {
+    chips.push({
+      key: 'status',
+      label: applied.status === 'deleted' ? '状态：已删除' : '状态：全部',
+    })
+  }
+  if (applied.mediaType !== 'ALL') {
+    chips.push({
+      key: 'mediaType',
+      label: `类型：${ADMIN_MEDIA_LABELS[applied.mediaType] ?? applied.mediaType}`,
+    })
+  }
+  if (applied.genreId) {
+    const genreName = meta.value?.genres
+      .find(genre => genre.id === applied.genreId)?.name
+    chips.push({
+      key: 'genreId',
+      label: `题材：${genreName ?? `#${applied.genreId}`}`,
+    })
+  }
+  if (applied.actorId) {
+    chips.push({
+      key: 'actorId',
+      label: `演员：${actorFilterLabel.value || `#${applied.actorId}`}`,
+    })
+  }
+  if (applied.provider !== 'ALL') {
+    const providerName = meta.value?.providers
+      .find(provider => provider.key === applied.provider)?.name
+    chips.push({
+      key: 'provider',
+      label: `渠道：${providerName ?? applied.provider}`,
+    })
+  }
+  if (applied.yearFrom !== null || applied.yearTo !== null) {
+    const yearLabel = applied.yearFrom !== null && applied.yearTo !== null
+      ? `${applied.yearFrom}–${applied.yearTo}`
+      : applied.yearFrom !== null
+        ? `${applied.yearFrom} 年起`
+        : `${applied.yearTo} 年及以前`
+    chips.push({ key: 'year', label: `年份：${yearLabel}` })
+  }
+  if (applied.asset !== 'ALL') {
+    chips.push({
+      key: 'asset',
+      label: `素材：${ASSET_LABELS[applied.asset]}`,
+    })
+  }
+  if (applied.featured !== 'ALL') {
+    chips.push({
+      key: 'featured',
+      label: applied.featured === 'true' ? '仅首页轮播' : '非首页轮播',
+    })
+  }
+  return chips
+})
+
+function snapshotFilters(): WorkSnapshot {
+  const from = parseYear(filters.yearFrom)
+  const to = parseYear(filters.yearTo)
+  const [yearFrom, yearTo] = from !== null && to !== null && from > to
+    ? [to, from]
+    : [from, to]
+  return {
+    q: filters.q.trim(),
+    mediaType: filters.mediaType,
+    status: filters.status,
+    genreId: filters.genreId,
+    actorId: filters.actorId,
+    provider: filters.provider,
+    yearFrom,
+    yearTo,
+    asset: filters.asset,
+    featured: filters.featured,
+    sort: filters.sort,
+  }
+}
+
 async function loadWorks() {
+  const token = ++requestToken
   loading.value = true
   error.value = ''
   try {
@@ -92,19 +309,115 @@ async function loadWorks() {
         q: applied.q || undefined,
         mediaType: applied.mediaType === 'ALL' ? undefined : applied.mediaType,
         status: applied.status,
+        genreId: applied.genreId || undefined,
+        actorId: applied.actorId ?? undefined,
+        provider: applied.provider === 'ALL' ? undefined : applied.provider,
+        yearFrom: applied.yearFrom ?? undefined,
+        yearTo: applied.yearTo ?? undefined,
+        asset: applied.asset === 'ALL' ? undefined : applied.asset,
+        featured: applied.featured === 'ALL' ? undefined : applied.featured,
+        sort: applied.sort,
         page: applied.page,
         pageSize: 20,
       },
     })
-    result.value = data
-    if (data.totalPages > 0 && applied.page > data.totalPages) {
-      applied.page = data.totalPages
+    if (token !== requestToken) return
+    const lastPage = Math.max(1, data.totalPages)
+    if (applied.page > lastPage) {
+      applied.page = lastPage
+      await loadWorks()
+      return
     }
+    result.value = data
   } catch (cause) {
+    if (token !== requestToken) return
     error.value = adminErrorMessage(cause)
   } finally {
-    loading.value = false
+    if (token === requestToken) loading.value = false
   }
+}
+
+function applyFiltersNow() {
+  if (filterTimer) {
+    clearTimeout(filterTimer)
+    filterTimer = undefined
+  }
+  Object.assign(applied, snapshotFilters(), { page: 1 })
+  void loadWorks()
+}
+
+function scheduleFilters() {
+  if (filterTimer) clearTimeout(filterTimer)
+  filterTimer = setTimeout(applyFiltersNow, 240)
+}
+
+function changePage(page: number) {
+  if (page === applied.page) return
+  applied.page = page
+  void loadWorks()
+}
+
+function normalizeYearOrder() {
+  const from = parseYear(filters.yearFrom)
+  const to = parseYear(filters.yearTo)
+  if (from !== null && to !== null && from > to) {
+    filters.yearFrom = String(to)
+    filters.yearTo = String(from)
+  }
+}
+
+function handleActorOption(option: AdminRemoteOption | null) {
+  actorFilterLabel.value = option && option.value > 0 ? option.label : ''
+}
+
+function handleActorFilter(value: number | number[] | null) {
+  const raw = Array.isArray(value) ? value[0] : value
+  const id = Number(raw)
+  filters.actorId = Number.isFinite(id) && id > 0 ? id : null
+  if (!filters.actorId) actorFilterLabel.value = ''
+}
+
+function removeFilter(key: string) {
+  switch (key) {
+    case 'q':
+      filters.q = ''
+      break
+    case 'status':
+      filters.status = 'active'
+      break
+    case 'mediaType':
+      filters.mediaType = 'ALL'
+      break
+    case 'genreId':
+      filters.genreId = 0
+      break
+    case 'actorId':
+      filters.actorId = null
+      actorFilterLabel.value = ''
+      break
+    case 'provider':
+      filters.provider = 'ALL'
+      break
+    case 'year':
+      filters.yearFrom = ''
+      filters.yearTo = ''
+      break
+    case 'asset':
+      filters.asset = 'ALL'
+      break
+    case 'featured':
+      filters.featured = 'ALL'
+      break
+    default:
+      return
+  }
+  applyFiltersNow()
+}
+
+function resetFilters() {
+  Object.assign(filters, createDefaultFilters())
+  actorFilterLabel.value = ''
+  applyFiltersNow()
 }
 
 function openCreate() {
@@ -160,32 +473,17 @@ async function confirmAction() {
   }
 }
 
-watch(query, (value) => {
-  if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
-    applied.q = value.trim()
-    applied.page = 1
-  }, 280)
-})
-
-watch([mediaType, status], ([nextType, nextStatus]) => {
-  applied.mediaType = nextType
-  applied.status = nextStatus
-  applied.page = 1
-})
-
-watch(
-  () => [applied.q, applied.mediaType, applied.status, applied.page],
-  () => void loadWorks(),
-  { immediate: true },
-)
+watch(filters, scheduleFilters, { deep: true, flush: 'sync' })
 
 onMounted(() => {
   void loadMeta(true)
 })
 
+void applyFiltersNow()
+
 onBeforeUnmount(() => {
-  if (searchTimer) clearTimeout(searchTimer)
+  if (filterTimer) clearTimeout(filterTimer)
+  requestToken++
 })
 </script>
 
@@ -212,49 +510,142 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div class="admin-toolbar">
-      <UInput
-        v-model="query"
-        icon="i-mdi-magnify"
-        placeholder="搜索作品名称或原名"
-        size="lg"
-        class="admin-toolbar__search"
-        aria-label="搜索作品"
-      />
-      <div class="admin-toolbar__filters">
-        <USelect
-          v-model="mediaType"
-          :items="mediaTypeOptions"
-          value-key="value"
-          label-key="label"
+    <div class="admin-filters">
+      <div class="admin-filters__row">
+        <UInput
+          v-model="filters.q"
+          icon="i-mdi-magnify"
+          placeholder="搜索作品名称、原名或别名"
           size="lg"
-          class="min-w-36"
-          aria-label="作品类型筛选"
+          class="admin-filters__search"
+          aria-label="搜索作品"
         />
         <USelect
-          v-model="status"
+          v-model="filters.status"
           :items="statusOptions"
           value-key="value"
           label-key="label"
           size="lg"
-          class="min-w-32"
+          class="admin-filters__compact"
           aria-label="作品状态筛选"
+        />
+        <USelect
+          v-model="filters.sort"
+          :items="sortOptions"
+          value-key="value"
+          label-key="label"
+          size="lg"
+          class="admin-filters__sort"
+          aria-label="作品排序"
+        />
+      </div>
+
+      <div class="admin-filters__grid">
+        <USelect
+          v-model="filters.mediaType"
+          :items="mediaTypeOptions"
+          value-key="value"
+          label-key="label"
+          size="lg"
+          class="admin-filters__control"
+          aria-label="作品类型筛选"
+        />
+        <USelect
+          v-model="filters.genreId"
+          :items="genreOptions"
+          value-key="value"
+          label-key="label"
+          size="lg"
+          class="admin-filters__control"
+          aria-label="作品题材筛选"
+        />
+        <AdminRemoteSelect
+          :model-value="filters.actorId ?? 0"
+          kind="actor"
+          none-label="全部演员"
+          placeholder="全部演员"
+          search-placeholder="搜索演员姓名"
+          input-label="演员筛选"
+          :model-label="actorFilterLabel || undefined"
+          class="admin-filters__control"
+          @select-option="handleActorOption"
+          @update:model-value="handleActorFilter"
+        />
+        <USelect
+          v-model="filters.provider"
+          :items="providerOptions"
+          value-key="value"
+          label-key="label"
+          size="lg"
+          class="admin-filters__control"
+          aria-label="观看渠道筛选"
+        />
+        <div class="admin-filters__years">
+          <UInput
+            v-model="filters.yearFrom"
+            inputmode="numeric"
+            maxlength="4"
+            placeholder="年份起"
+            size="lg"
+            aria-label="起始上映年份"
+            @blur="normalizeYearOrder"
+          />
+          <span>至</span>
+          <UInput
+            v-model="filters.yearTo"
+            inputmode="numeric"
+            maxlength="4"
+            placeholder="年份止"
+            size="lg"
+            aria-label="结束上映年份"
+            @blur="normalizeYearOrder"
+          />
+        </div>
+        <USelect
+          v-model="filters.asset"
+          :items="assetOptions"
+          value-key="value"
+          label-key="label"
+          size="lg"
+          class="admin-filters__control"
+          aria-label="素材状态筛选"
+        />
+        <USelect
+          v-model="filters.featured"
+          :items="featuredOptions"
+          value-key="value"
+          label-key="label"
+          size="lg"
+          class="admin-filters__control"
+          aria-label="首页轮播筛选"
         />
       </div>
     </div>
+
+    <AdminFilterSummary
+      :total="result.total"
+      :chips="activeChips"
+      :loading="loading"
+      @remove="removeFilter"
+      @clear="resetFilters"
+    />
 
     <p v-if="error" class="admin-feedback" role="alert">
       {{ error }}
     </p>
 
-    <div class="admin-table-card">
-      <div v-if="loading" class="admin-skeleton">
+    <div class="admin-table-card" :aria-busy="loading">
+      <div v-if="loading && !result.items.length" class="admin-skeleton">
         正在加载作品数据…
       </div>
       <div v-else-if="!result.items.length" class="admin-empty-state">
-        没有找到符合条件的作品
+        {{ error ? '加载失败，请稍后重试' : '没有找到符合条件的作品' }}
       </div>
-      <div v-else class="admin-table-scroll">
+      <div
+        v-else
+        class="admin-table-scroll"
+        :class="{ 'is-reloading': loading }"
+      >
         <table class="admin-table">
           <thead>
             <tr>
@@ -378,7 +769,7 @@ onBeforeUnmount(() => {
       :page="result.page"
       :page-size="result.pageSize"
       :total="result.total"
-      @change="applied.page = $event"
+      @change="changePage"
     />
 
     <AdminWorkEditor

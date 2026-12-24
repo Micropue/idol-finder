@@ -1,6 +1,7 @@
 package com.idolfinder.admin;
 
 import com.idolfinder.admin.AdminCatalog.Actor;
+import com.idolfinder.admin.AdminCatalog.ActorFilter;
 import com.idolfinder.admin.AdminCatalog.ActorInput;
 import com.idolfinder.admin.AdminCatalog.ActorSummary;
 import com.idolfinder.admin.AdminCatalog.ActorWorkLink;
@@ -11,17 +12,22 @@ import com.idolfinder.admin.AdminCatalog.Alias;
 import com.idolfinder.admin.AdminCatalog.CastInput;
 import com.idolfinder.admin.AdminCatalog.CastMember;
 import com.idolfinder.admin.AdminCatalog.Character;
+import com.idolfinder.admin.AdminCatalog.CharacterFilter;
 import com.idolfinder.admin.AdminCatalog.CharacterAppearance;
 import com.idolfinder.admin.AdminCatalog.CharacterInput;
 import com.idolfinder.admin.AdminCatalog.CharacterSummary;
 import com.idolfinder.admin.AdminCatalog.FeaturedItem;
+import com.idolfinder.admin.AdminCatalog.FilterOptions;
 import com.idolfinder.admin.AdminCatalog.Genre;
+import com.idolfinder.admin.AdminCatalog.GenreFilter;
 import com.idolfinder.admin.AdminCatalog.IdName;
 import com.idolfinder.admin.AdminCatalog.LogItem;
+import com.idolfinder.admin.AdminCatalog.LogFilter;
 import com.idolfinder.admin.AdminCatalog.Provider;
 import com.idolfinder.admin.AdminCatalog.RatingInput;
 import com.idolfinder.admin.AdminCatalog.ViewingSourceInput;
 import com.idolfinder.admin.AdminCatalog.Work;
+import com.idolfinder.admin.AdminCatalog.WorkFilter;
 import com.idolfinder.admin.AdminCatalog.WorkInput;
 import com.idolfinder.admin.AdminCatalog.WorkSummary;
 import com.idolfinder.catalog.ViewingSource;
@@ -36,6 +42,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -52,6 +59,49 @@ public final class JdbcAdminCatalog implements AdminCatalog {
     private static final int MAX_PAGE_SIZE = 50;
     private static final int FEATURED_SIZE = 5;
     private static final String UPDATED_AT_FORMAT = "%Y-%m-%d %H:%i:%s";
+    private static final List<String> WORK_SORTS = List.of(
+            "updated_desc",
+            "updated_asc",
+            "release_desc",
+            "release_asc",
+            "title_asc",
+            "title_desc",
+            "cast_desc",
+            "source_desc"
+    );
+    private static final List<String> ACTOR_SORTS = List.of(
+            "updated_desc",
+            "updated_asc",
+            "name_asc",
+            "name_desc",
+            "work_count_desc",
+            "work_count_asc"
+    );
+    private static final List<String> CHARACTER_SORTS = List.of(
+            "updated_desc",
+            "updated_asc",
+            "name_asc",
+            "name_desc",
+            "movie_count_desc",
+            "actor_count_desc"
+    );
+    private static final List<String> GENRE_SORTS = List.of(
+            "name_asc",
+            "name_desc",
+            "movie_count_desc",
+            "movie_count_asc",
+            "updated_desc"
+    );
+    private static final List<String> LOG_SORTS = List.of(
+            "created_desc",
+            "created_asc"
+    );
+    private static final Set<String> WORK_ASSETS = Set.of(
+            "HAS_POSTER",
+            "MISSING_POSTER",
+            "HAS_BACKDROP",
+            "MISSING_BACKDROP"
+    );
 
     private final DataSource dataSource;
 
@@ -152,7 +202,19 @@ public final class JdbcAdminCatalog implements AdminCatalog {
                     WHERE m.deleted_at IS NULL
                     """
             );
-            AdminPage<LogItem> recent = findLogs(connection, "", "", "", 1, 8);
+            AdminPage<LogItem> recent = findLogs(
+                    connection,
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "created_desc",
+                    1,
+                    8
+            );
             return new AdminOverview(
                     movies,
                     tvSeries,
@@ -175,23 +237,42 @@ public final class JdbcAdminCatalog implements AdminCatalog {
 
     @Override
     public AdminPage<WorkSummary> listWorks(
-            String query,
-            String mediaType,
-            String status,
-            boolean hasBackdrop,
+            WorkFilter filter,
             int page,
             int pageSize
     ) {
         AdminInputValidator.validatePage(page, pageSize, MAX_PAGE_SIZE);
-        String normalizedQuery = AdminInputValidator.normalizeQuery(query);
-        String normalizedStatus = AdminInputValidator.normalizeStatus(status);
-        String normalizedMediaType = mediaType == null || mediaType.isBlank()
-                ? ""
-                : mediaType.strip().toUpperCase(Locale.ROOT);
+        String normalizedQuery = AdminInputValidator.normalizeQuery(filter.query());
+        String normalizedStatus = AdminInputValidator.normalizeStatus(filter.status());
+        String normalizedMediaType = AdminInputValidator.normalizeFilterText(
+                filter.mediaType(),
+                16,
+                "作品类型筛选"
+        ).toUpperCase(Locale.ROOT);
         if (!normalizedMediaType.isEmpty()
                 && !AdminInputValidator.MEDIA_TYPES.contains(normalizedMediaType)) {
             throw AdminException.badRequest("作品类型筛选无效");
         }
+        String normalizedAsset = AdminInputValidator.normalizeFilterText(
+                filter.asset(),
+                32,
+                "素材筛选"
+        ).toUpperCase(Locale.ROOT);
+        if (!normalizedAsset.isEmpty() && !WORK_ASSETS.contains(normalizedAsset)) {
+            throw AdminException.badRequest("素材筛选无效");
+        }
+        String normalizedProvider = "";
+        String providerInput = AdminInputValidator.normalizeFilterText(
+                filter.provider(),
+                32,
+                "观看渠道筛选"
+        ).toUpperCase(Locale.ROOT);
+        if (!providerInput.isEmpty()) {
+            WatchProviderCatalog.Provider provider = WatchProviderCatalog.find(providerInput)
+                    .orElseThrow(() -> AdminException.badRequest("观看渠道筛选无效"));
+            normalizedProvider = provider.key();
+        }
+        String orderBy = workOrderBy(filter.sort());
 
         StringBuilder where = new StringBuilder(" WHERE 1 = 1");
         List<Object> parameters = new ArrayList<>();
@@ -200,16 +281,87 @@ public final class JdbcAdminCatalog implements AdminCatalog {
             where.append(" AND m.media_type = ?");
             parameters.add(normalizedMediaType);
         }
-        if (hasBackdrop) {
+        if (filter.hasBackdrop()) {
             where.append(" AND m.backdrop_url IS NOT NULL AND TRIM(m.backdrop_url) <> ''");
+        }
+        if ("HAS_POSTER".equals(normalizedAsset)) {
+            where.append(" AND m.poster_url IS NOT NULL AND TRIM(m.poster_url) <> ''");
+        } else if ("MISSING_POSTER".equals(normalizedAsset)) {
+            where.append(" AND (m.poster_url IS NULL OR TRIM(m.poster_url) = '')");
+        } else if ("HAS_BACKDROP".equals(normalizedAsset)) {
+            where.append(" AND m.backdrop_url IS NOT NULL AND TRIM(m.backdrop_url) <> ''");
+        } else if ("MISSING_BACKDROP".equals(normalizedAsset)) {
+            where.append(" AND (m.backdrop_url IS NULL OR TRIM(m.backdrop_url) = '')");
+        }
+        if (filter.featured() != null) {
+            where.append(
+                    filter.featured()
+                            ? " AND EXISTS (SELECT 1 FROM home_featured_movies hm"
+                              + " WHERE hm.movie_id = m.id)"
+                            : " AND NOT EXISTS (SELECT 1 FROM home_featured_movies hm"
+                              + " WHERE hm.movie_id = m.id)"
+            );
+        }
+        if (filter.genreId() != null) {
+            where.append("""
+                     AND EXISTS (
+                         SELECT 1
+                         FROM movie_genre_relations mgr
+                         WHERE mgr.movie_id = m.id
+                           AND mgr.genre_id = ?
+                     )
+                    """);
+            parameters.add(filter.genreId());
+        }
+        if (filter.actorId() != null) {
+            where.append("""
+                     AND EXISTS (
+                         SELECT 1
+                         FROM movie_actors mfa
+                         JOIN actors fa ON fa.id = mfa.actor_id
+                         WHERE mfa.movie_id = m.id
+                           AND mfa.actor_id = ?
+                           AND fa.deleted_at IS NULL
+                     )
+                    """);
+            parameters.add(filter.actorId());
+        }
+        if (!normalizedProvider.isEmpty()) {
+            where.append("""
+                     AND EXISTS (
+                         SELECT 1
+                         FROM viewing_sources fvs
+                         WHERE fvs.movie_id = m.id
+                           AND fvs.platform_code = ?
+                           AND fvs.deleted_at IS NULL
+                     )
+                    """);
+            parameters.add(normalizedProvider);
+        }
+        if (filter.yearFrom() != null) {
+            where.append(" AND YEAR(m.release_date) >= ?");
+            parameters.add(filter.yearFrom());
+        }
+        if (filter.yearTo() != null) {
+            where.append(" AND YEAR(m.release_date) <= ?");
+            parameters.add(filter.yearTo());
         }
         if (!normalizedQuery.isEmpty()) {
             where.append("""
-                     AND LOCATE(
-                         LOWER(?),
-                         LOWER(CONCAT_WS(' ', m.title, COALESCE(m.original_title, '')))
-                     ) > 0
+                     AND (
+                         LOCATE(
+                             LOWER(?),
+                             LOWER(CONCAT_WS(' ', m.title, COALESCE(m.original_title, '')))
+                         ) > 0
+                         OR EXISTS (
+                             SELECT 1
+                             FROM movie_aliases fma
+                             WHERE fma.movie_id = m.id
+                               AND LOCATE(LOWER(?), LOWER(fma.alias)) > 0
+                         )
+                     )
                     """);
+            parameters.add(normalizedQuery);
             parameters.add(normalizedQuery);
         }
 
@@ -252,9 +404,9 @@ public final class JdbcAdminCatalog implements AdminCatalog {
                         DATE_FORMAT(m.updated_at, '%s') AS updated_at
                     FROM movies m
                     %s
-                    ORDER BY m.updated_at DESC, m.id DESC
+                    ORDER BY %s
                     LIMIT ? OFFSET ?
-                    """.formatted(UPDATED_AT_FORMAT, where);
+                    """.formatted(UPDATED_AT_FORMAT, where, orderBy);
 
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 int parameterIndex = bindParameters(statement, parameters, 1);
@@ -442,24 +594,81 @@ public final class JdbcAdminCatalog implements AdminCatalog {
 
     @Override
     public AdminPage<ActorSummary> listActors(
-            String query,
-            String status,
+            ActorFilter filter,
             int page,
             int pageSize
     ) {
         AdminInputValidator.validatePage(page, pageSize, MAX_PAGE_SIZE);
-        String normalizedQuery = AdminInputValidator.normalizeQuery(query);
-        String normalizedStatus = AdminInputValidator.normalizeStatus(status);
+        String normalizedQuery = AdminInputValidator.normalizeQuery(filter.query());
+        String normalizedStatus = AdminInputValidator.normalizeStatus(filter.status());
+        String normalizedOccupation = AdminInputValidator.normalizeFilterText(
+                filter.occupation(),
+                120,
+                "职业筛选"
+        );
+        String normalizedCountry = AdminInputValidator.normalizeFilterText(
+                filter.countryRegion(),
+                100,
+                "地区筛选"
+        );
+        String normalizedGender = AdminInputValidator.normalizeGenderFilter(filter.gender());
+        String orderBy = actorOrderBy(filter.sort());
+
         StringBuilder where = new StringBuilder(" WHERE 1 = 1");
         List<Object> parameters = new ArrayList<>();
         appendStatusFilter(where, parameters, normalizedStatus, "a.deleted_at");
-        if (!normalizedQuery.isEmpty()) {
+        if (!normalizedOccupation.isEmpty()) {
             where.append("""
                      AND LOCATE(
-                         LOWER(?),
-                         LOWER(CONCAT_WS(' ', a.name, COALESCE(a.original_name, '')))
+                         CONCAT('、', ?, '、'),
+                         CONCAT('、', COALESCE(a.occupations, ''), '、')
                      ) > 0
                     """);
+            parameters.add(normalizedOccupation);
+        }
+        if (!normalizedCountry.isEmpty()) {
+            where.append("""
+                     AND LOCATE(
+                         CONCAT('、', ?, '、'),
+                         CONCAT('、', COALESCE(a.country_region, ''), '、')
+                     ) > 0
+                    """);
+            parameters.add(normalizedCountry);
+        }
+        if ("UNSPECIFIED".equals(normalizedGender)) {
+            where.append(" AND (a.gender IS NULL OR TRIM(a.gender) = '')");
+        } else if (!normalizedGender.isEmpty()) {
+            where.append(" AND a.gender = ?");
+            parameters.add(normalizedGender);
+        }
+        if (filter.hasPhoto() != null) {
+            where.append(
+                    filter.hasPhoto()
+                            ? " AND a.photo_url IS NOT NULL AND TRIM(a.photo_url) <> ''"
+                            : " AND (a.photo_url IS NULL OR TRIM(a.photo_url) = '')"
+            );
+        }
+        if (!normalizedQuery.isEmpty()) {
+            where.append("""
+                     AND (
+                         LOCATE(
+                             LOWER(?),
+                             LOWER(CONCAT_WS(
+                                 ' ',
+                                 a.name,
+                                 COALESCE(a.original_name, ''),
+                                 COALESCE(a.occupations, '')
+                             ))
+                         ) > 0
+                         OR EXISTS (
+                             SELECT 1
+                             FROM actor_aliases faa
+                             WHERE faa.actor_id = a.id
+                               AND LOCATE(LOWER(?), LOWER(faa.alias)) > 0
+                         )
+                     )
+                    """);
+            parameters.add(normalizedQuery);
             parameters.add(normalizedQuery);
         }
 
@@ -488,9 +697,9 @@ public final class JdbcAdminCatalog implements AdminCatalog {
                         DATE_FORMAT(a.updated_at, '%s') AS updated_at
                     FROM actors a
                     %s
-                    ORDER BY a.updated_at DESC, a.id DESC
+                    ORDER BY %s
                     LIMIT ? OFFSET ?
-                    """.formatted(UPDATED_AT_FORMAT, where);
+                    """.formatted(UPDATED_AT_FORMAT, where, orderBy);
             List<ActorSummary> items = new ArrayList<>();
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 int index = bindParameters(statement, parameters, 1);
@@ -661,19 +870,69 @@ public final class JdbcAdminCatalog implements AdminCatalog {
 
     @Override
     public AdminPage<CharacterSummary> listCharacters(
-            String query,
-            String status,
+            CharacterFilter filter,
             int page,
             int pageSize
     ) {
         AdminInputValidator.validatePage(page, pageSize, MAX_PAGE_SIZE);
-        String normalizedQuery = AdminInputValidator.normalizeQuery(query);
-        String normalizedStatus = AdminInputValidator.normalizeStatus(status);
+        String normalizedQuery = AdminInputValidator.normalizeQuery(filter.query());
+        String normalizedStatus = AdminInputValidator.normalizeStatus(filter.status());
+        String orderBy = characterOrderBy(filter.sort());
+
         StringBuilder where = new StringBuilder(" WHERE 1 = 1");
         List<Object> parameters = new ArrayList<>();
         appendStatusFilter(where, parameters, normalizedStatus, "c.deleted_at");
+        if (filter.movieId() != null) {
+            where.append("""
+                     AND EXISTS (
+                         SELECT 1
+                         FROM movie_characters fmc
+                         JOIN movies fm ON fm.id = fmc.movie_id
+                         WHERE fmc.character_id = c.id
+                           AND fmc.movie_id = ?
+                           AND fm.deleted_at IS NULL
+                     )
+                    """);
+            parameters.add(filter.movieId());
+        }
+        if (filter.actorId() != null) {
+            where.append("""
+                     AND EXISTS (
+                         SELECT 1
+                         FROM actor_characters fac
+                         JOIN actors fa ON fa.id = fac.actor_id
+                         JOIN movies fm ON fm.id = fac.movie_id
+                         WHERE fac.character_id = c.id
+                           AND fac.actor_id = ?
+                           AND fa.deleted_at IS NULL
+                           AND fm.deleted_at IS NULL
+                     )
+                    """);
+            parameters.add(filter.actorId());
+        }
+        if (filter.hasImage() != null) {
+            where.append(
+                    filter.hasImage()
+                            ? " AND c.image_url IS NOT NULL AND TRIM(c.image_url) <> ''"
+                            : " AND (c.image_url IS NULL OR TRIM(c.image_url) = '')"
+            );
+        }
         if (!normalizedQuery.isEmpty()) {
-            where.append(" AND LOCATE(LOWER(?), LOWER(c.name)) > 0");
+            where.append("""
+                     AND (
+                         LOCATE(
+                             LOWER(?),
+                             LOWER(CONCAT_WS(' ', c.name, COALESCE(c.description, '')))
+                         ) > 0
+                         OR EXISTS (
+                             SELECT 1
+                             FROM character_aliases fca
+                             WHERE fca.character_id = c.id
+                               AND LOCATE(LOWER(?), LOWER(fca.alias)) > 0
+                         )
+                     )
+                    """);
+            parameters.add(normalizedQuery);
             parameters.add(normalizedQuery);
         }
 
@@ -709,9 +968,9 @@ public final class JdbcAdminCatalog implements AdminCatalog {
                         DATE_FORMAT(c.updated_at, '%s') AS updated_at
                     FROM characters c
                     %s
-                    ORDER BY c.updated_at DESC, c.id DESC
+                    ORDER BY %s
                     LIMIT ? OFFSET ?
-                    """.formatted(UPDATED_AT_FORMAT, where);
+                    """.formatted(UPDATED_AT_FORMAT, where, orderBy);
             List<CharacterSummary> items = new ArrayList<>();
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 int index = bindParameters(statement, parameters, 1);
@@ -878,17 +1137,41 @@ public final class JdbcAdminCatalog implements AdminCatalog {
 
     @Override
     public AdminPage<Genre> listGenres(
-            String query,
-            String status,
+            GenreFilter filter,
             int page,
             int pageSize
     ) {
         AdminInputValidator.validatePage(page, pageSize, MAX_PAGE_SIZE);
-        String normalizedQuery = AdminInputValidator.normalizeQuery(query);
-        String normalizedStatus = AdminInputValidator.normalizeStatus(status);
+        String normalizedQuery = AdminInputValidator.normalizeQuery(filter.query());
+        String normalizedStatus = AdminInputValidator.normalizeStatus(filter.status());
+        String orderBy = genreOrderBy(filter.sort());
+
         StringBuilder where = new StringBuilder(" WHERE 1 = 1");
         List<Object> parameters = new ArrayList<>();
         appendStatusFilter(where, parameters, normalizedStatus, "g.deleted_at");
+        if (filter.hasMovies() != null) {
+            where.append(
+                    filter.hasMovies()
+                            ? """
+                              AND EXISTS (
+                                  SELECT 1
+                                  FROM movie_genre_relations r
+                                  JOIN movies m ON m.id = r.movie_id
+                                  WHERE r.genre_id = g.id
+                                    AND m.deleted_at IS NULL
+                              )
+                              """
+                            : """
+                              AND NOT EXISTS (
+                                  SELECT 1
+                                  FROM movie_genre_relations r
+                                  JOIN movies m ON m.id = r.movie_id
+                                  WHERE r.genre_id = g.id
+                                    AND m.deleted_at IS NULL
+                              )
+                              """
+            );
+        }
         if (!normalizedQuery.isEmpty()) {
             where.append(" AND LOCATE(LOWER(?), LOWER(g.name)) > 0");
             parameters.add(normalizedQuery);
@@ -915,9 +1198,9 @@ public final class JdbcAdminCatalog implements AdminCatalog {
                         DATE_FORMAT(g.updated_at, '%s') AS updated_at
                     FROM movie_genres g
                     %s
-                    ORDER BY g.name ASC, g.id ASC
+                    ORDER BY %s
                     LIMIT ? OFFSET ?
-                    """.formatted(UPDATED_AT_FORMAT, where);
+                    """.formatted(UPDATED_AT_FORMAT, where, orderBy);
             List<Genre> items = new ArrayList<>();
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 int index = bindParameters(statement, parameters, 1);
@@ -1159,30 +1442,69 @@ public final class JdbcAdminCatalog implements AdminCatalog {
 
     @Override
     public AdminPage<LogItem> listLogs(
-            String query,
-            String action,
-            String result,
+            LogFilter filter,
             int page,
             int pageSize
     ) {
         AdminInputValidator.validatePage(page, pageSize, MAX_PAGE_SIZE);
-        String normalizedQuery = AdminInputValidator.normalizeQuery(query);
-        String normalizedAction = action == null ? "" : action.strip().toUpperCase(Locale.ROOT);
+        String normalizedQuery = AdminInputValidator.normalizeQuery(filter.query());
+        String normalizedAction = AdminInputValidator.normalizeFilterText(
+                filter.action(),
+                32,
+                "操作类型筛选"
+        ).toUpperCase(Locale.ROOT);
         if (!normalizedAction.isEmpty() && !normalizedAction.matches("[A-Z_]{1,32}")) {
             throw AdminException.badRequest("操作类型筛选无效");
         }
-        String normalizedResult = result == null ? "" : result.strip().toUpperCase(Locale.ROOT);
+        String normalizedResult = AdminInputValidator.normalizeFilterText(
+                filter.result(),
+                16,
+                "结果筛选"
+        ).toUpperCase(Locale.ROOT);
         if (!normalizedResult.isEmpty()
                 && !normalizedResult.equals("SUCCESS")
                 && !normalizedResult.equals("FAILURE")) {
             throw AdminException.badRequest("结果筛选无效");
         }
+        String normalizedOperator = AdminInputValidator.normalizeFilterText(
+                filter.operator(),
+                64,
+                "操作人筛选"
+        );
+        String normalizedEntityType = AdminInputValidator.normalizeFilterText(
+                filter.entityType(),
+                32,
+                "操作对象筛选"
+        ).toUpperCase(Locale.ROOT);
+        if (!normalizedEntityType.isEmpty()
+                && !normalizedEntityType.matches("[A-Z_]{1,32}")) {
+            throw AdminException.badRequest("操作对象筛选无效");
+        }
+        String normalizedDateFrom = AdminInputValidator.normalizeLogDate(
+                filter.dateFrom(),
+                "开始日期"
+        );
+        String normalizedDateTo = AdminInputValidator.normalizeLogDate(
+                filter.dateTo(),
+                "结束日期"
+        );
+        if (!normalizedDateFrom.isEmpty()
+                && !normalizedDateTo.isEmpty()
+                && normalizedDateFrom.compareTo(normalizedDateTo) > 0) {
+            throw AdminException.badRequest("日期范围无效");
+        }
+        logOrderBy(filter.sort());
         try (Connection connection = dataSource.getConnection()) {
             return findLogs(
                     connection,
                     normalizedQuery,
                     normalizedAction,
                     normalizedResult,
+                    normalizedOperator,
+                    normalizedEntityType,
+                    normalizedDateFrom,
+                    normalizedDateTo,
+                    filter.sort(),
                     page,
                     pageSize
             );
@@ -1191,14 +1513,71 @@ public final class JdbcAdminCatalog implements AdminCatalog {
         }
     }
 
+    @Override
+    public FilterOptions filterOptions() {
+        try (Connection connection = dataSource.getConnection()) {
+            List<String> occupations = readSplitFilterOptions(
+                    connection,
+                    """
+                    SELECT DISTINCT occupations
+                    FROM actors
+                    WHERE deleted_at IS NULL
+                      AND occupations IS NOT NULL
+                      AND TRIM(occupations) <> ''
+                    """
+            );
+            List<String> countries = readSplitFilterOptions(
+                    connection,
+                    """
+                    SELECT DISTINCT country_region
+                    FROM actors
+                    WHERE deleted_at IS NULL
+                      AND country_region IS NOT NULL
+                      AND TRIM(country_region) <> ''
+                    """
+            );
+            List<String> operators = readTextFilterOptions(
+                    connection,
+                    """
+                    SELECT DISTINCT operator_username
+                    FROM admin_logs
+                    WHERE operator_username IS NOT NULL
+                      AND operator_username <> ''
+                    ORDER BY operator_username ASC
+                    LIMIT 200
+                    """
+            );
+            List<String> entityTypes = readTextFilterOptions(
+                    connection,
+                    """
+                    SELECT DISTINCT entity_type
+                    FROM admin_logs
+                    WHERE entity_type IS NOT NULL
+                      AND entity_type <> ''
+                    ORDER BY entity_type ASC
+                    LIMIT 200
+                    """
+            );
+            return new FilterOptions(occupations, countries, operators, entityTypes);
+        } catch (SQLException exception) {
+            throw databaseFailure("读取筛选选项失败", exception);
+        }
+    }
+
     private AdminPage<LogItem> findLogs(
             Connection connection,
             String query,
             String action,
             String result,
+            String operator,
+            String entityType,
+            String dateFrom,
+            String dateTo,
+            String sort,
             int page,
             int pageSize
     ) throws SQLException {
+        String orderBy = logOrderBy(sort);
         StringBuilder where = new StringBuilder(" WHERE 1 = 1");
         List<Object> parameters = new ArrayList<>();
         if (!query.isEmpty()) {
@@ -1210,7 +1589,9 @@ public final class JdbcAdminCatalog implements AdminCatalog {
                              operator_username,
                              action,
                              entity_type,
-                             COALESCE(summary, '')
+                             entity_id,
+                             ip_address,
+                             summary
                          ))
                      ) > 0
                     """);
@@ -1223,6 +1604,24 @@ public final class JdbcAdminCatalog implements AdminCatalog {
         if (!result.isEmpty()) {
             where.append(" AND result = ?");
             parameters.add(result);
+        }
+        if (!operator.isEmpty()) {
+            where.append(" AND operator_username = ?");
+            parameters.add(operator);
+        }
+        if (!entityType.isEmpty()) {
+            where.append(" AND entity_type = ?");
+            parameters.add(entityType);
+        }
+        if (!dateFrom.isEmpty()) {
+            where.append(" AND created_at >= STR_TO_DATE(?, '%Y-%m-%d')");
+            parameters.add(dateFrom);
+        }
+        if (!dateTo.isEmpty()) {
+            where.append(
+                    " AND created_at < DATE_ADD(STR_TO_DATE(?, '%Y-%m-%d'), INTERVAL 1 DAY)"
+            );
+            parameters.add(dateTo);
         }
 
         long total = count(
@@ -1243,9 +1642,9 @@ public final class JdbcAdminCatalog implements AdminCatalog {
                     DATE_FORMAT(created_at, '%s') AS created_at
                 FROM admin_logs
                 %s
-                ORDER BY created_at DESC, id DESC
+                ORDER BY %s
                 LIMIT ? OFFSET ?
-                """.formatted(UPDATED_AT_FORMAT, where);
+                """.formatted(UPDATED_AT_FORMAT, where, orderBy);
         List<LogItem> items = new ArrayList<>();
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             int index = bindParameters(statement, parameters, 1);
@@ -1258,6 +1657,80 @@ public final class JdbcAdminCatalog implements AdminCatalog {
             }
         }
         return page(items, page, pageSize, total);
+    }
+
+    private static String workOrderBy(String sort) {
+        return switch (AdminInputValidator.normalizeSort(
+                sort,
+                WORK_SORTS,
+                "updated_desc"
+        )) {
+            case "updated_asc" -> "m.updated_at ASC, m.id ASC";
+            case "release_desc" ->
+                    "(m.release_date IS NULL) ASC, m.release_date DESC, m.id DESC";
+            case "release_asc" ->
+                    "(m.release_date IS NULL) ASC, m.release_date ASC, m.id ASC";
+            case "title_asc" -> "m.title ASC, m.id ASC";
+            case "title_desc" -> "m.title DESC, m.id DESC";
+            case "cast_desc" -> "cast_count DESC, m.id DESC";
+            case "source_desc" -> "source_count DESC, m.id DESC";
+            default -> "m.updated_at DESC, m.id DESC";
+        };
+    }
+
+    private static String actorOrderBy(String sort) {
+        return switch (AdminInputValidator.normalizeSort(
+                sort,
+                ACTOR_SORTS,
+                "updated_desc"
+        )) {
+            case "updated_asc" -> "a.updated_at ASC, a.id ASC";
+            case "name_asc" -> "a.name ASC, a.id ASC";
+            case "name_desc" -> "a.name DESC, a.id DESC";
+            case "work_count_desc" -> "work_count DESC, a.id DESC";
+            case "work_count_asc" -> "work_count ASC, a.id ASC";
+            default -> "a.updated_at DESC, a.id DESC";
+        };
+    }
+
+    private static String characterOrderBy(String sort) {
+        return switch (AdminInputValidator.normalizeSort(
+                sort,
+                CHARACTER_SORTS,
+                "updated_desc"
+        )) {
+            case "updated_asc" -> "c.updated_at ASC, c.id ASC";
+            case "name_asc" -> "c.name ASC, c.id ASC";
+            case "name_desc" -> "c.name DESC, c.id DESC";
+            case "movie_count_desc" -> "movie_count DESC, c.id DESC";
+            case "actor_count_desc" -> "actor_count DESC, c.id DESC";
+            default -> "c.updated_at DESC, c.id DESC";
+        };
+    }
+
+    private static String genreOrderBy(String sort) {
+        return switch (AdminInputValidator.normalizeSort(
+                sort,
+                GENRE_SORTS,
+                "name_asc"
+        )) {
+            case "name_desc" -> "g.name DESC, g.id DESC";
+            case "movie_count_desc" -> "movie_count DESC, g.id DESC";
+            case "movie_count_asc" -> "movie_count ASC, g.id ASC";
+            case "updated_desc" -> "g.updated_at DESC, g.id DESC";
+            default -> "g.name ASC, g.id ASC";
+        };
+    }
+
+    private static String logOrderBy(String sort) {
+        return switch (AdminInputValidator.normalizeSort(
+                sort,
+                LOG_SORTS,
+                "created_desc"
+        )) {
+            case "created_asc" -> "created_at ASC, id ASC";
+            default -> "created_at DESC, id DESC";
+        };
     }
 
     private Optional<Work> findWork(Connection connection, long id) throws SQLException {
@@ -2247,6 +2720,44 @@ public final class JdbcAdminCatalog implements AdminCatalog {
             }
         }
         return List.copyOf(items);
+    }
+
+    private List<String> readSplitFilterOptions(Connection connection, String sql)
+            throws SQLException {
+        Map<String, String> values = new LinkedHashMap<>();
+        try (PreparedStatement statement = connection.prepareStatement(sql);
+             ResultSet resultSet = statement.executeQuery()) {
+            while (resultSet.next()) {
+                for (String value : AdminInputValidator.splitNames(resultSet.getString(1))) {
+                    if (value.codePointCount(0, value.length()) > 120) {
+                        continue;
+                    }
+                    values.putIfAbsent(value.toLowerCase(Locale.ROOT), value);
+                }
+            }
+        }
+        List<String> sorted = new ArrayList<>(values.values());
+        Collator collator = Collator.getInstance(Locale.SIMPLIFIED_CHINESE);
+        sorted.sort(collator::compare);
+        if (sorted.size() > 200) {
+            return List.copyOf(sorted.subList(0, 200));
+        }
+        return List.copyOf(sorted);
+    }
+
+    private List<String> readTextFilterOptions(Connection connection, String sql)
+            throws SQLException {
+        List<String> values = new ArrayList<>();
+        try (PreparedStatement statement = connection.prepareStatement(sql);
+             ResultSet resultSet = statement.executeQuery()) {
+            while (resultSet.next()) {
+                String value = resultSet.getString(1);
+                if (value != null && !value.isBlank()) {
+                    values.add(value.strip());
+                }
+            }
+        }
+        return List.copyOf(values);
     }
 
     private void ensureActiveIds(

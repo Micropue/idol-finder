@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import type { AdminGenre, AdminPage } from '~/types/admin'
+import type {
+  AdminFilterChip,
+  AdminGenre,
+  AdminPage,
+} from '~/types/admin'
 import { adminErrorMessage, useAdminAuth } from '~/composables/useAdminAuth'
 import { useAdminMeta } from '~/composables/useAdminMeta'
 import { formatAdminDateTime } from '~/utils/admin'
@@ -7,6 +11,35 @@ import { formatAdminDateTime } from '~/utils/admin'
 interface PendingAction {
   kind: 'delete' | 'restore'
   item: AdminGenre
+}
+
+type StatusFilter = 'active' | 'deleted' | 'all'
+type MoviesFilter = 'ALL' | 'true' | 'false'
+type GenreSort =
+  | 'name_asc'
+  | 'name_desc'
+  | 'movie_count_desc'
+  | 'movie_count_asc'
+  | 'updated_desc'
+
+interface GenreFilterState {
+  q: string
+  status: StatusFilter
+  hasMovies: MoviesFilter
+  sort: GenreSort
+}
+
+interface AppliedGenreFilters extends GenreFilterState {
+  page: number
+}
+
+function createDefaultFilters(): GenreFilterState {
+  return {
+    q: '',
+    status: 'active',
+    hasMovies: 'ALL',
+    sort: 'name_asc',
+  }
 }
 
 const emit = defineEmits<{
@@ -17,11 +50,9 @@ const toast = useToast()
 const { adminRequest } = useAdminAuth()
 const { loadMeta } = useAdminMeta()
 
-const query = ref('')
-const status = ref<'active' | 'deleted' | 'all'>('active')
-const applied = reactive({
-  q: '',
-  status: 'active' as 'active' | 'deleted' | 'all',
+const filters = reactive<GenreFilterState>(createDefaultFilters())
+const applied = reactive<AppliedGenreFilters>({
+  ...createDefaultFilters(),
   page: 1,
 })
 const result = ref<AdminPage<AdminGenre>>({
@@ -41,13 +72,57 @@ const saving = ref(false)
 
 const pending = ref<PendingAction | null>(null)
 const actionLoading = ref(false)
-let searchTimer: ReturnType<typeof setTimeout> | undefined
+let filterTimer: ReturnType<typeof setTimeout> | undefined
+let requestToken = 0
 
-const statusOptions = [
+const statusOptions: { value: StatusFilter; label: string }[] = [
   { value: 'active', label: '正常' },
   { value: 'deleted', label: '已删除' },
   { value: 'all', label: '全部状态' },
 ]
+
+const moviesOptions: { value: MoviesFilter; label: string }[] = [
+  { value: 'ALL', label: '全部关联作品' },
+  { value: 'true', label: '已有作品关联' },
+  { value: 'false', label: '暂无作品关联' },
+]
+
+const sortOptions: { value: GenreSort; label: string }[] = [
+  { value: 'name_asc', label: '排序：名称 A→Z' },
+  { value: 'name_desc', label: '排序：名称 Z→A' },
+  { value: 'movie_count_desc', label: '排序：作品最多' },
+  { value: 'movie_count_asc', label: '排序：作品最少' },
+  { value: 'updated_desc', label: '排序：最近更新' },
+]
+
+const activeChips = computed<AdminFilterChip[]>(() => {
+  const chips: AdminFilterChip[] = []
+  if (applied.q) {
+    chips.push({ key: 'q', label: `关键词：${applied.q}` })
+  }
+  if (applied.status !== 'active') {
+    chips.push({
+      key: 'status',
+      label: applied.status === 'deleted' ? '状态：已删除' : '状态：全部',
+    })
+  }
+  if (applied.hasMovies !== 'ALL') {
+    chips.push({
+      key: 'hasMovies',
+      label: applied.hasMovies === 'true' ? '已有作品关联' : '暂无作品关联',
+    })
+  }
+  return chips
+})
+
+function snapshotFilters(): GenreFilterState {
+  return {
+    q: filters.q.trim(),
+    status: filters.status,
+    hasMovies: filters.hasMovies,
+    sort: filters.sort,
+  }
+}
 
 const actionOpen = computed({
   get: () => pending.value !== null,
@@ -68,6 +143,7 @@ const actionMessage = computed(() => {
 })
 
 async function loadGenres() {
+  const token = ++requestToken
   loading.value = true
   error.value = ''
   try {
@@ -75,19 +151,68 @@ async function loadGenres() {
       query: {
         q: applied.q || undefined,
         status: applied.status,
+        hasMovies: applied.hasMovies === 'ALL' ? undefined : applied.hasMovies,
+        sort: applied.sort,
         page: applied.page,
         pageSize: 50,
       },
     })
-    result.value = data
-    if (data.totalPages > 0 && applied.page > data.totalPages) {
-      applied.page = data.totalPages
+    if (token !== requestToken) return
+    const lastPage = Math.max(1, data.totalPages)
+    if (applied.page > lastPage) {
+      applied.page = lastPage
+      await loadGenres()
+      return
     }
+    result.value = data
   } catch (cause) {
+    if (token !== requestToken) return
     error.value = adminErrorMessage(cause)
   } finally {
-    loading.value = false
+    if (token === requestToken) loading.value = false
   }
+}
+
+function applyFiltersNow() {
+  if (filterTimer) {
+    clearTimeout(filterTimer)
+    filterTimer = undefined
+  }
+  Object.assign(applied, snapshotFilters(), { page: 1 })
+  void loadGenres()
+}
+
+function scheduleFilters() {
+  if (filterTimer) clearTimeout(filterTimer)
+  filterTimer = setTimeout(applyFiltersNow, 240)
+}
+
+function changePage(page: number) {
+  if (page === applied.page) return
+  applied.page = page
+  void loadGenres()
+}
+
+function removeFilter(key: string) {
+  switch (key) {
+    case 'q':
+      filters.q = ''
+      break
+    case 'status':
+      filters.status = 'active'
+      break
+    case 'hasMovies':
+      filters.hasMovies = 'ALL'
+      break
+    default:
+      return
+  }
+  applyFiltersNow()
+}
+
+function resetFilters() {
+  Object.assign(filters, createDefaultFilters())
+  applyFiltersNow()
 }
 
 function openCreate() {
@@ -169,27 +294,13 @@ async function confirmAction() {
   }
 }
 
-watch(query, (value) => {
-  if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
-    applied.q = value.trim()
-    applied.page = 1
-  }, 280)
-})
+watch(filters, scheduleFilters, { deep: true, flush: 'sync' })
 
-watch(status, (value) => {
-  applied.status = value
-  applied.page = 1
-})
-
-watch(
-  () => [applied.q, applied.status, applied.page],
-  () => void loadGenres(),
-  { immediate: true },
-)
+void applyFiltersNow()
 
 onBeforeUnmount(() => {
-  if (searchTimer) clearTimeout(searchTimer)
+  if (filterTimer) clearTimeout(filterTimer)
+  requestToken++
 })
 </script>
 
@@ -216,40 +327,73 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div class="admin-toolbar">
-      <UInput
-        v-model="query"
-        icon="i-mdi-magnify"
-        placeholder="搜索类型名称"
-        size="lg"
-        class="admin-toolbar__search"
-        aria-label="搜索类型"
-      />
-      <div class="admin-toolbar__filters">
+    <div class="admin-filters">
+      <div class="admin-filters__row">
+        <UInput
+          v-model="filters.q"
+          icon="i-mdi-magnify"
+          placeholder="搜索类型名称"
+          size="lg"
+          class="admin-filters__search"
+          aria-label="搜索类型"
+        />
         <USelect
-          v-model="status"
+          v-model="filters.status"
           :items="statusOptions"
           value-key="value"
           label-key="label"
           size="lg"
-          class="min-w-32"
+          class="admin-filters__compact"
           aria-label="类型状态筛选"
+        />
+        <USelect
+          v-model="filters.sort"
+          :items="sortOptions"
+          value-key="value"
+          label-key="label"
+          size="lg"
+          class="admin-filters__sort"
+          aria-label="类型排序"
+        />
+      </div>
+
+      <div class="admin-filters__grid">
+        <USelect
+          v-model="filters.hasMovies"
+          :items="moviesOptions"
+          value-key="value"
+          label-key="label"
+          size="lg"
+          class="admin-filters__control"
+          aria-label="类型作品关联筛选"
         />
       </div>
     </div>
+
+    <AdminFilterSummary
+      :total="result.total"
+      :chips="activeChips"
+      :loading="loading"
+      @remove="removeFilter"
+      @clear="resetFilters"
+    />
 
     <p v-if="error" class="admin-feedback" role="alert">
       {{ error }}
     </p>
 
-    <div class="admin-table-card">
-      <div v-if="loading" class="admin-skeleton">
+    <div class="admin-table-card" :aria-busy="loading">
+      <div v-if="loading && !result.items.length" class="admin-skeleton">
         正在加载类型数据…
       </div>
       <div v-else-if="!result.items.length" class="admin-empty-state">
-        没有找到符合条件的类型
+        {{ error ? '加载失败，请稍后重试' : '没有找到符合条件的类型' }}
       </div>
-      <div v-else class="admin-table-scroll">
+      <div
+        v-else
+        class="admin-table-scroll"
+        :class="{ 'is-reloading': loading }"
+      >
         <table class="admin-table">
           <thead>
             <tr>
@@ -326,7 +470,7 @@ onBeforeUnmount(() => {
       :page="result.page"
       :page-size="result.pageSize"
       :total="result.total"
-      @change="applied.page = $event"
+      @change="changePage"
     />
 
     <UModal

@@ -6,6 +6,12 @@ import com.idolfinder.admin.AdminAuth.AdminLogin;
 import com.idolfinder.admin.AdminAuth.AdminSession;
 import com.idolfinder.admin.AdminCatalog.AdminOverview;
 import com.idolfinder.admin.AdminCatalog.AdminPage;
+import com.idolfinder.admin.AdminCatalog.ActorFilter;
+import com.idolfinder.admin.AdminCatalog.CharacterFilter;
+import com.idolfinder.admin.AdminCatalog.FilterOptions;
+import com.idolfinder.admin.AdminCatalog.GenreFilter;
+import com.idolfinder.admin.AdminCatalog.LogFilter;
+import com.idolfinder.admin.AdminCatalog.WorkFilter;
 import com.idolfinder.admin.AdminCatalog.WorkSummary;
 import com.idolfinder.config.AppConfig;
 import com.idolfinder.home.HomeDiscovery;
@@ -20,6 +26,9 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.URI;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -164,7 +173,7 @@ class AdminRoutesTest {
                 new Class<?>[]{AdminCatalog.class},
                 (proxy, method, arguments) -> {
                     if ("listWorks".equals(method.getName())) {
-                        hasBackdrop.set((Boolean) arguments[3]);
+                        hasBackdrop.set(((WorkFilter) arguments[0]).hasBackdrop());
                         return new AdminPage<WorkSummary>(List.of(), 1, 30, 0, 0);
                     }
                     if ("updateFeatured".equals(method.getName())) {
@@ -203,6 +212,231 @@ class AdminRoutesTest {
             );
             assertThat(invalid.code()).isEqualTo(400);
         });
+    }
+
+    @Test
+    void forwardsAdminListFiltersAndReturnsFilterOptions() {
+        InMemoryAdminAuth auth = new InMemoryAdminAuth();
+        AtomicReference<WorkFilter> workFilter = new AtomicReference<>();
+        AtomicReference<ActorFilter> actorFilter = new AtomicReference<>();
+        AtomicReference<CharacterFilter> characterFilter = new AtomicReference<>();
+        AtomicReference<GenreFilter> genreFilter = new AtomicReference<>();
+        AtomicReference<LogFilter> logFilter = new AtomicReference<>();
+        AdminCatalog catalog = (AdminCatalog) Proxy.newProxyInstance(
+                AdminCatalog.class.getClassLoader(),
+                new Class<?>[]{AdminCatalog.class},
+                (proxy, method, arguments) -> {
+                    switch (method.getName()) {
+                        case "listWorks" -> {
+                            workFilter.set((WorkFilter) arguments[0]);
+                            return new AdminPage<WorkSummary>(List.of(), 1, 20, 0, 0);
+                        }
+                        case "listActors" -> {
+                            actorFilter.set((ActorFilter) arguments[0]);
+                            return new AdminPage<>(List.of(), 1, 20, 0, 0);
+                        }
+                        case "listCharacters" -> {
+                            characterFilter.set((CharacterFilter) arguments[0]);
+                            return new AdminPage<>(List.of(), 1, 20, 0, 0);
+                        }
+                        case "listGenres" -> {
+                            genreFilter.set((GenreFilter) arguments[0]);
+                            return new AdminPage<>(List.of(), 1, 50, 0, 0);
+                        }
+                        case "listLogs" -> {
+                            logFilter.set((LogFilter) arguments[0]);
+                            return new AdminPage<>(List.of(), 1, 20, 0, 0);
+                        }
+                        case "filterOptions" -> {
+                            return new FilterOptions(
+                                    List.of("演员"),
+                                    List.of("中国"),
+                                    List.of("root"),
+                                    List.of("WORK")
+                            );
+                        }
+                        default -> {
+                            return null;
+                        }
+                    }
+                }
+        );
+        Javalin app = createApp(auth, catalog);
+
+        JavalinTest.test(app, directClientConfig(), (server, client) -> {
+            var login = client.post("/api/admin/auth/login", Map.of(
+                    "username", "root",
+                    "password", "test-password"
+            ));
+            String setCookie = String.join(",", login.headers().get("Set-Cookie"));
+            String cookie = setCookie.substring(0, setCookie.indexOf(';'));
+
+            var works = client.get(
+                    "/api/admin/works?genreId=3&actorId=9&provider=IQIYI"
+                            + "&yearFrom=2010&yearTo=2020&asset=MISSING_POSTER"
+                            + "&featured=true&sort=release_desc",
+                    request -> request.header("Cookie", cookie)
+            );
+            assertThat(works.code()).isEqualTo(200);
+            assertThat(workFilter.get().genreId()).isEqualTo(3L);
+            assertThat(workFilter.get().actorId()).isEqualTo(9L);
+            assertThat(workFilter.get().provider()).isEqualTo("IQIYI");
+            assertThat(workFilter.get().yearFrom()).isEqualTo(2010);
+            assertThat(workFilter.get().yearTo()).isEqualTo(2020);
+            assertThat(workFilter.get().asset()).isEqualTo("MISSING_POSTER");
+            assertThat(workFilter.get().featured()).isTrue();
+            assertThat(workFilter.get().sort()).isEqualTo("release_desc");
+
+            var actors = client.get(
+                    "/api/admin/actors?occupation=actor&countryRegion=US"
+                            + "&gender=FEMALE&hasPhoto=false&sort=work_count_desc",
+                    request -> request.header("Cookie", cookie)
+            );
+            assertThat(actors.code()).isEqualTo(200);
+            assertThat(actorFilter.get().occupation()).isEqualTo("actor");
+            assertThat(actorFilter.get().countryRegion()).isEqualTo("US");
+            assertThat(actorFilter.get().gender()).isEqualTo("FEMALE");
+            assertThat(actorFilter.get().hasPhoto()).isFalse();
+            assertThat(actorFilter.get().sort()).isEqualTo("work_count_desc");
+
+            var characters = client.get(
+                    "/api/admin/characters?movieId=12&actorId=8&hasImage=true"
+                            + "&sort=movie_count_desc",
+                    request -> request.header("Cookie", cookie)
+            );
+            assertThat(characters.code()).isEqualTo(200);
+            assertThat(characterFilter.get().movieId()).isEqualTo(12L);
+            assertThat(characterFilter.get().actorId()).isEqualTo(8L);
+            assertThat(characterFilter.get().hasImage()).isTrue();
+            assertThat(characterFilter.get().sort()).isEqualTo("movie_count_desc");
+
+            var genres = client.get(
+                    "/api/admin/genres?hasMovies=false&sort=movie_count_desc",
+                    request -> request.header("Cookie", cookie)
+            );
+            assertThat(genres.code()).isEqualTo(200);
+            assertThat(genreFilter.get().hasMovies()).isFalse();
+            assertThat(genreFilter.get().sort()).isEqualTo("movie_count_desc");
+
+            var logs = client.get(
+                    "/api/admin/logs?operator=root&entityType=WORK"
+                            + "&dateFrom=2026-01-01&dateTo=2026-12-31&sort=created_asc",
+                    request -> request.header("Cookie", cookie)
+            );
+            assertThat(logs.code()).isEqualTo(200);
+            assertThat(logFilter.get().operator()).isEqualTo("root");
+            assertThat(logFilter.get().entityType()).isEqualTo("WORK");
+            assertThat(logFilter.get().dateFrom()).isEqualTo("2026-01-01");
+            assertThat(logFilter.get().dateTo()).isEqualTo("2026-12-31");
+            assertThat(logFilter.get().sort()).isEqualTo("created_asc");
+
+            var options = client.get(
+                    "/api/admin/filter-options",
+                    request -> request.header("Cookie", cookie)
+            );
+            assertThat(options.code()).isEqualTo(200);
+            assertThat(options.body().string()).contains("\"actorOccupations\":[\"演员\"]");
+
+            var invalidRange = client.get(
+                    "/api/admin/works?yearFrom=2025&yearTo=2020",
+                    request -> request.header("Cookie", cookie)
+            );
+            assertThat(invalidRange.code()).isEqualTo(400);
+
+            var invalidBoolean = client.get(
+                    "/api/admin/actors?hasPhoto=maybe",
+                    request -> request.header("Cookie", cookie)
+            );
+            assertThat(invalidBoolean.code()).isEqualTo(400);
+
+            var invalidId = client.get(
+                    "/api/admin/characters?movieId=0",
+                    request -> request.header("Cookie", cookie)
+            );
+            assertThat(invalidId.code()).isEqualTo(400);
+        });
+    }
+
+    @Test
+    void appliesCorsOnlyToAllowlistedOriginsWithoutOverridingBusinessStatus() {
+        InMemoryAdminAuth auth = new InMemoryAdminAuth();
+        Javalin app = createApp(auth);
+        String publicOrigin = "https://gldpf-111-40-45-43.run.pinggy-free.link";
+
+        JavalinTest.test(app, directClientConfig(), (server, client) -> {
+            var login = client.post("/api/admin/auth/login", Map.of(
+                    "username", "root",
+                    "password", "test-password"
+            ), request -> request.header("Origin", publicOrigin));
+
+            assertThat(login.code()).isEqualTo(200);
+            assertThat(login.headers().get("Access-Control-Allow-Origin")).isNull();
+            assertThat(login.headers().get("Vary").toString()).contains("Origin");
+            String setCookie = String.join(",", login.headers().get("Set-Cookie"));
+            assertThat(setCookie).contains("HttpOnly").contains("SameSite=Strict");
+            String cookie = setCookie.substring(0, setCookie.indexOf(';'));
+
+            var overview = client.get("/api/admin/overview", request -> request
+                    .header("Cookie", cookie)
+                    .header("Origin", publicOrigin));
+            assertThat(overview.code()).isEqualTo(200);
+            assertThat(overview.headers().get("Access-Control-Allow-Origin")).isNull();
+
+            var allowedLogin = client.post("/api/admin/auth/login", Map.of(
+                    "username", "root",
+                    "password", "test-password"
+            ), request -> request.header("Origin", "http://localhost:3458"));
+            assertThat(allowedLogin.code()).isEqualTo(200);
+            assertThat(allowedLogin.headers().get("Access-Control-Allow-Origin").toString())
+                    .contains("http://localhost:3458");
+            assertThat(allowedLogin.headers().get("Vary").toString()).contains("Origin");
+
+            var preflight = sendOptions(
+                    client.getOrigin() + "/api/admin/auth/login",
+                    Map.of(
+                            "Origin", "http://localhost:3458",
+                            "Access-Control-Request-Method", "POST",
+                            "Access-Control-Request-Headers", "content-type,x-csrf-token"
+                    )
+            );
+            assertThat(preflight.statusCode()).isEqualTo(204);
+            assertThat(preflight.headers().allValues("Access-Control-Allow-Origin"))
+                    .containsExactly("http://localhost:3458");
+            assertThat(preflight.headers().allValues("Access-Control-Allow-Methods").toString())
+                    .contains("POST");
+            assertThat(preflight.headers().allValues("Access-Control-Allow-Headers").toString())
+                    .contains("Content-Type")
+                    .contains("X-CSRF-Token");
+            assertThat(preflight.headers().allValues("Vary").toString()).contains("Origin");
+
+            var disallowedPreflight = sendOptions(
+                    client.getOrigin() + "/api/admin/auth/login",
+                    Map.of(
+                            "Origin", publicOrigin,
+                            "Access-Control-Request-Method", "POST"
+                    )
+            );
+            assertThat(disallowedPreflight.headers().allValues("Access-Control-Allow-Origin"))
+                    .isEmpty();
+        });
+    }
+
+    private static HttpResponse<String> sendOptions(
+            String url,
+            Map<String, String> headers
+    ) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .method("OPTIONS", HttpRequest.BodyPublishers.noBody());
+        headers.forEach(builder::header);
+        try {
+            return HttpClient.newHttpClient().send(
+                    builder.build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+        } catch (Exception exception) {
+            throw new RuntimeException(exception);
+        }
     }
 
     private static Javalin createApp(AdminAuth auth) {
@@ -260,7 +494,13 @@ class AdminRoutesTest {
                     if ("updateFeatured".equals(method.getName())) {
                         return List.of();
                     }
+                    if ("filterOptions".equals(method.getName())) {
+                        return new FilterOptions(List.of(), List.of(), List.of(), List.of());
+                    }
                     Class<?> returnType = method.getReturnType();
+                    if (returnType == AdminPage.class) {
+                        return new AdminPage<>(List.of(), 1, 20, 0, 0);
+                    }
                     if (returnType == Optional.class) {
                         return Optional.empty();
                     }

@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import type { AdminCharacterSummary, AdminPage } from '~/types/admin'
+import type {
+  AdminCharacterSummary,
+  AdminFilterChip,
+  AdminPage,
+  AdminRemoteOption,
+} from '~/types/admin'
 import { adminErrorMessage, useAdminAuth } from '~/composables/useAdminAuth'
 import { useAdminMeta } from '~/composables/useAdminMeta'
 import { formatAdminDateTime } from '~/utils/admin'
@@ -10,6 +15,40 @@ interface PendingAction {
   item: AdminCharacterSummary
 }
 
+type StatusFilter = 'active' | 'deleted' | 'all'
+type ImageFilter = 'ALL' | 'true' | 'false'
+type CharacterSort =
+  | 'updated_desc'
+  | 'updated_asc'
+  | 'name_asc'
+  | 'name_desc'
+  | 'movie_count_desc'
+  | 'actor_count_desc'
+
+interface CharacterFilterState {
+  q: string
+  status: StatusFilter
+  movieId: number | null
+  actorId: number | null
+  hasImage: ImageFilter
+  sort: CharacterSort
+}
+
+interface AppliedCharacterFilters extends CharacterFilterState {
+  page: number
+}
+
+function createDefaultFilters(): CharacterFilterState {
+  return {
+    q: '',
+    status: 'active',
+    movieId: null,
+    actorId: null,
+    hasImage: 'ALL',
+    sort: 'updated_desc',
+  }
+}
+
 const emit = defineEmits<{
   changed: []
 }>()
@@ -18,11 +57,9 @@ const toast = useToast()
 const { adminRequest } = useAdminAuth()
 const { meta, loadMeta } = useAdminMeta()
 
-const query = ref('')
-const status = ref<'active' | 'deleted' | 'all'>('active')
-const applied = reactive({
-  q: '',
-  status: 'active' as 'active' | 'deleted' | 'all',
+const filters = reactive<CharacterFilterState>(createDefaultFilters())
+const applied = reactive<AppliedCharacterFilters>({
+  ...createDefaultFilters(),
   page: 1,
 })
 const result = ref<AdminPage<AdminCharacterSummary>>({
@@ -38,13 +75,74 @@ const editorOpen = ref(false)
 const editingId = ref<number | null>(null)
 const pending = ref<PendingAction | null>(null)
 const actionLoading = ref(false)
-let searchTimer: ReturnType<typeof setTimeout> | undefined
+const movieFilterLabel = ref('')
+const actorFilterLabel = ref('')
+let filterTimer: ReturnType<typeof setTimeout> | undefined
+let requestToken = 0
 
-const statusOptions = [
+const statusOptions: { value: StatusFilter; label: string }[] = [
   { value: 'active', label: '正常' },
   { value: 'deleted', label: '已删除' },
   { value: 'all', label: '全部状态' },
 ]
+
+const imageOptions: { value: ImageFilter; label: string }[] = [
+  { value: 'ALL', label: '全部图片状态' },
+  { value: 'true', label: '图片：已上传' },
+  { value: 'false', label: '图片：未上传' },
+]
+
+const sortOptions: { value: CharacterSort; label: string }[] = [
+  { value: 'updated_desc', label: '排序：最近更新' },
+  { value: 'updated_asc', label: '排序：最早更新' },
+  { value: 'name_asc', label: '排序：名称 A→Z' },
+  { value: 'name_desc', label: '排序：名称 Z→A' },
+  { value: 'movie_count_desc', label: '排序：登场作品最多' },
+  { value: 'actor_count_desc', label: '排序：关联演员最多' },
+]
+
+const activeChips = computed<AdminFilterChip[]>(() => {
+  const chips: AdminFilterChip[] = []
+  if (applied.q) {
+    chips.push({ key: 'q', label: `关键词：${applied.q}` })
+  }
+  if (applied.status !== 'active') {
+    chips.push({
+      key: 'status',
+      label: applied.status === 'deleted' ? '状态：已删除' : '状态：全部',
+    })
+  }
+  if (applied.movieId) {
+    chips.push({
+      key: 'movieId',
+      label: `登场作品：${movieFilterLabel.value || `#${applied.movieId}`}`,
+    })
+  }
+  if (applied.actorId) {
+    chips.push({
+      key: 'actorId',
+      label: `关联演员：${actorFilterLabel.value || `#${applied.actorId}`}`,
+    })
+  }
+  if (applied.hasImage !== 'ALL') {
+    chips.push({
+      key: 'hasImage',
+      label: applied.hasImage === 'true' ? '图片：已上传' : '图片：未上传',
+    })
+  }
+  return chips
+})
+
+function snapshotFilters(): CharacterFilterState {
+  return {
+    q: filters.q.trim(),
+    status: filters.status,
+    movieId: filters.movieId,
+    actorId: filters.actorId,
+    hasImage: filters.hasImage,
+    sort: filters.sort,
+  }
+}
 
 const actionOpen = computed({
   get: () => pending.value !== null,
@@ -65,6 +163,7 @@ const actionMessage = computed(() => {
 })
 
 async function loadCharacters() {
+  const token = ++requestToken
   loading.value = true
   error.value = ''
   try {
@@ -72,19 +171,102 @@ async function loadCharacters() {
       query: {
         q: applied.q || undefined,
         status: applied.status,
+        movieId: applied.movieId ?? undefined,
+        actorId: applied.actorId ?? undefined,
+        hasImage: applied.hasImage === 'ALL' ? undefined : applied.hasImage,
+        sort: applied.sort,
         page: applied.page,
         pageSize: 20,
       },
     })
-    result.value = data
-    if (data.totalPages > 0 && applied.page > data.totalPages) {
-      applied.page = data.totalPages
+    if (token !== requestToken) return
+    const lastPage = Math.max(1, data.totalPages)
+    if (applied.page > lastPage) {
+      applied.page = lastPage
+      await loadCharacters()
+      return
     }
+    result.value = data
   } catch (cause) {
+    if (token !== requestToken) return
     error.value = adminErrorMessage(cause)
   } finally {
-    loading.value = false
+    if (token === requestToken) loading.value = false
   }
+}
+
+function applyFiltersNow() {
+  if (filterTimer) {
+    clearTimeout(filterTimer)
+    filterTimer = undefined
+  }
+  Object.assign(applied, snapshotFilters(), { page: 1 })
+  void loadCharacters()
+}
+
+function scheduleFilters() {
+  if (filterTimer) clearTimeout(filterTimer)
+  filterTimer = setTimeout(applyFiltersNow, 240)
+}
+
+function changePage(page: number) {
+  if (page === applied.page) return
+  applied.page = page
+  void loadCharacters()
+}
+
+function handleMovieOption(option: AdminRemoteOption | null) {
+  movieFilterLabel.value = option && option.value > 0 ? option.label : ''
+}
+
+function handleMovieFilter(value: number | number[] | null) {
+  const raw = Array.isArray(value) ? value[0] : value
+  const id = Number(raw)
+  filters.movieId = Number.isFinite(id) && id > 0 ? id : null
+  if (!filters.movieId) movieFilterLabel.value = ''
+}
+
+function handleActorOption(option: AdminRemoteOption | null) {
+  actorFilterLabel.value = option && option.value > 0 ? option.label : ''
+}
+
+function handleActorFilter(value: number | number[] | null) {
+  const raw = Array.isArray(value) ? value[0] : value
+  const id = Number(raw)
+  filters.actorId = Number.isFinite(id) && id > 0 ? id : null
+  if (!filters.actorId) actorFilterLabel.value = ''
+}
+
+function removeFilter(key: string) {
+  switch (key) {
+    case 'q':
+      filters.q = ''
+      break
+    case 'status':
+      filters.status = 'active'
+      break
+    case 'movieId':
+      filters.movieId = null
+      movieFilterLabel.value = ''
+      break
+    case 'actorId':
+      filters.actorId = null
+      actorFilterLabel.value = ''
+      break
+    case 'hasImage':
+      filters.hasImage = 'ALL'
+      break
+    default:
+      return
+  }
+  applyFiltersNow()
+}
+
+function resetFilters() {
+  Object.assign(filters, createDefaultFilters())
+  movieFilterLabel.value = ''
+  actorFilterLabel.value = ''
+  applyFiltersNow()
 }
 
 function openCreate() {
@@ -136,31 +318,17 @@ async function confirmAction() {
   }
 }
 
-watch(query, (value) => {
-  if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
-    applied.q = value.trim()
-    applied.page = 1
-  }, 280)
-})
-
-watch(status, (value) => {
-  applied.status = value
-  applied.page = 1
-})
-
-watch(
-  () => [applied.q, applied.status, applied.page],
-  () => void loadCharacters(),
-  { immediate: true },
-)
+watch(filters, scheduleFilters, { deep: true, flush: 'sync' })
 
 onMounted(() => {
   void loadMeta(true)
 })
 
+void applyFiltersNow()
+
 onBeforeUnmount(() => {
-  if (searchTimer) clearTimeout(searchTimer)
+  if (filterTimer) clearTimeout(filterTimer)
+  requestToken++
 })
 </script>
 
@@ -187,40 +355,97 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div class="admin-toolbar">
-      <UInput
-        v-model="query"
-        icon="i-mdi-magnify"
-        placeholder="搜索角色名称或简介"
-        size="lg"
-        class="admin-toolbar__search"
-        aria-label="搜索角色"
-      />
-      <div class="admin-toolbar__filters">
+    <div class="admin-filters">
+      <div class="admin-filters__row">
+        <UInput
+          v-model="filters.q"
+          icon="i-mdi-magnify"
+          placeholder="搜索角色名称、别名或简介"
+          size="lg"
+          class="admin-filters__search"
+          aria-label="搜索角色"
+        />
         <USelect
-          v-model="status"
+          v-model="filters.status"
           :items="statusOptions"
           value-key="value"
           label-key="label"
           size="lg"
-          class="min-w-32"
+          class="admin-filters__compact"
           aria-label="角色状态筛选"
+        />
+        <USelect
+          v-model="filters.sort"
+          :items="sortOptions"
+          value-key="value"
+          label-key="label"
+          size="lg"
+          class="admin-filters__sort"
+          aria-label="角色排序"
+        />
+      </div>
+
+      <div class="admin-filters__grid">
+        <AdminRemoteSelect
+          :model-value="filters.movieId ?? 0"
+          kind="work"
+          none-label="全部登场作品"
+          placeholder="全部登场作品"
+          search-placeholder="搜索登场作品名称"
+          input-label="登场作品筛选"
+          :model-label="movieFilterLabel || undefined"
+          class="admin-filters__control"
+          @select-option="handleMovieOption"
+          @update:model-value="handleMovieFilter"
+        />
+        <AdminRemoteSelect
+          :model-value="filters.actorId ?? 0"
+          kind="actor"
+          none-label="全部关联演员"
+          placeholder="全部关联演员"
+          search-placeholder="搜索演员姓名"
+          input-label="关联演员筛选"
+          :model-label="actorFilterLabel || undefined"
+          class="admin-filters__control"
+          @select-option="handleActorOption"
+          @update:model-value="handleActorFilter"
+        />
+        <USelect
+          v-model="filters.hasImage"
+          :items="imageOptions"
+          value-key="value"
+          label-key="label"
+          size="lg"
+          class="admin-filters__control"
+          aria-label="角色图片筛选"
         />
       </div>
     </div>
+
+    <AdminFilterSummary
+      :total="result.total"
+      :chips="activeChips"
+      :loading="loading"
+      @remove="removeFilter"
+      @clear="resetFilters"
+    />
 
     <p v-if="error" class="admin-feedback" role="alert">
       {{ error }}
     </p>
 
-    <div class="admin-table-card">
-      <div v-if="loading" class="admin-skeleton">
+    <div class="admin-table-card" :aria-busy="loading">
+      <div v-if="loading && !result.items.length" class="admin-skeleton">
         正在加载角色数据…
       </div>
       <div v-else-if="!result.items.length" class="admin-empty-state">
-        没有找到符合条件的角色
+        {{ error ? '加载失败，请稍后重试' : '没有找到符合条件的角色' }}
       </div>
-      <div v-else class="admin-table-scroll">
+      <div
+        v-else
+        class="admin-table-scroll"
+        :class="{ 'is-reloading': loading }"
+      >
         <table class="admin-table">
           <thead>
             <tr>
@@ -323,7 +548,7 @@ onBeforeUnmount(() => {
       :page="result.page"
       :page-size="result.pageSize"
       :total="result.total"
-      @change="applied.page = $event"
+      @change="changePage"
     />
 
     <AdminCharacterEditor

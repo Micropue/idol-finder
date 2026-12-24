@@ -14,11 +14,14 @@ import com.idolfinder.search.SearchScope;
 import io.javalin.Javalin;
 import io.javalin.event.LifecycleEventListener;
 import io.javalin.http.Context;
+import io.javalin.http.HandlerType;
+import io.javalin.http.Header;
 import io.javalin.router.EndpointNotFound;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.text.Normalizer;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.OptionalLong;
@@ -31,6 +34,10 @@ public final class AppServer {
     private static final int SEARCH_PAGE_SIZE_DEFAULT = 12;
     private static final int SEARCH_PAGE_SIZE_MIN = 1;
     private static final int SEARCH_PAGE_SIZE_MAX = 24;
+    private static final String CORS_ALLOW_METHODS =
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS";
+    private static final String CORS_ALLOW_HEADERS =
+            "Content-Type, X-CSRF-Token";
 
     private AppServer() {
     }
@@ -72,14 +79,8 @@ public final class AppServer {
             javalinConfig.startup.showJavalinBanner = false;
             javalinConfig.http.maxRequestSize = 1_000_000L;
 
-            if (!config.corsOrigins().isEmpty()) {
-                List<String> origins = config.corsOrigins();
-                javalinConfig.bundledPlugins.enableCors(cors -> cors.addRule(rule -> {
-                    String firstOrigin = origins.getFirst();
-                    String[] remainingOrigins = origins.subList(1, origins.size()).toArray(String[]::new);
-                    rule.allowHost(firstOrigin, remainingOrigins);
-                }));
-            }
+            List<String> allowedOrigins = List.copyOf(config.corsOrigins());
+            javalinConfig.routes.before("*", context -> applyCorsHeaders(context, allowedOrigins));
 
             javalinConfig.events.serverStopped(onShutdown);
 
@@ -194,6 +195,42 @@ public final class AppServer {
                 context.status(404).json(new ApiError(404, "接口不存在"));
             });
         });
+    }
+
+    private static void applyCorsHeaders(Context context, List<String> allowedOrigins) {
+        String origin = context.header(Header.ORIGIN);
+        if (origin == null || origin.isBlank()) {
+            return;
+        }
+
+        appendVaryOrigin(context);
+        if ("null".equalsIgnoreCase(origin) || !allowedOrigins.contains(origin)) {
+            return;
+        }
+
+        context.header(Header.ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        if (context.method() != HandlerType.OPTIONS) {
+            return;
+        }
+
+        context.header(Header.ACCESS_CONTROL_ALLOW_METHODS, CORS_ALLOW_METHODS);
+        context.header(Header.ACCESS_CONTROL_ALLOW_HEADERS, CORS_ALLOW_HEADERS);
+        context.status(204);
+        context.skipRemainingHandlers();
+    }
+
+    private static void appendVaryOrigin(Context context) {
+        String existing = context.header(Header.VARY);
+        if (existing == null || existing.isBlank()) {
+            context.header(Header.VARY, Header.ORIGIN);
+            return;
+        }
+        boolean alreadyPresent = Arrays.stream(existing.split(","))
+                .map(String::strip)
+                .anyMatch(value -> "*".equals(value) || Header.ORIGIN.equalsIgnoreCase(value));
+        if (!alreadyPresent) {
+            context.header(Header.VARY, existing + ", " + Header.ORIGIN);
+        }
     }
 
     private static SearchParameters parseSearchParameters(Context context) {

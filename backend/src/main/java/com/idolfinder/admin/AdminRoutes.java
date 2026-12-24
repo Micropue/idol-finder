@@ -8,16 +8,22 @@ import com.idolfinder.admin.AdminAuth.AdminSession;
 import com.idolfinder.admin.AdminCatalog.AdminMeta;
 import com.idolfinder.admin.AdminCatalog.AdminOverview;
 import com.idolfinder.admin.AdminCatalog.AdminPage;
+import com.idolfinder.admin.AdminCatalog.ActorFilter;
 import com.idolfinder.admin.AdminCatalog.Actor;
 import com.idolfinder.admin.AdminCatalog.ActorInput;
 import com.idolfinder.admin.AdminCatalog.ActorSummary;
 import com.idolfinder.admin.AdminCatalog.Character;
+import com.idolfinder.admin.AdminCatalog.CharacterFilter;
 import com.idolfinder.admin.AdminCatalog.CharacterInput;
 import com.idolfinder.admin.AdminCatalog.CharacterSummary;
 import com.idolfinder.admin.AdminCatalog.FeaturedItem;
+import com.idolfinder.admin.AdminCatalog.FilterOptions;
 import com.idolfinder.admin.AdminCatalog.Genre;
+import com.idolfinder.admin.AdminCatalog.GenreFilter;
 import com.idolfinder.admin.AdminCatalog.LogItem;
+import com.idolfinder.admin.AdminCatalog.LogFilter;
 import com.idolfinder.admin.AdminCatalog.Work;
+import com.idolfinder.admin.AdminCatalog.WorkFilter;
 import com.idolfinder.admin.AdminCatalog.WorkInput;
 import com.idolfinder.admin.AdminCatalog.WorkSummary;
 import com.idolfinder.config.AppConfig;
@@ -129,19 +135,23 @@ public final class AdminRoutes {
         );
 
         routes.get(
+                "/api/admin/filter-options",
+                protectedHandler(auth, false, (context, ignored) -> {
+                    FilterOptions options = catalog.filterOptions();
+                    context.json(options);
+                })
+        );
+
+        routes.get(
                 "/api/admin/works",
-                protectedHandler(auth, false, (context, ignored) ->
-                        context.json(catalog.listWorks(
-                                context.queryParam("q"),
-                                context.queryParam("mediaType"),
-                                context.queryParam("status"),
-                                parseBooleanQuery(
-                                        context.queryParam("hasBackdrop"),
-                                        "背景图筛选参数无效"
-                                ),
-                                parsePage(context),
-                                parsePageSize(context, 20)
-                        )))
+                protectedHandler(auth, false, (context, ignored) -> {
+                    WorkFilter filter = parseWorkFilter(context);
+                    context.json(catalog.listWorks(
+                            filter,
+                            parsePage(context),
+                            parsePageSize(context, 20)
+                    ));
+                })
         );
         routes.get(
                 "/api/admin/works/{id}",
@@ -200,13 +210,14 @@ public final class AdminRoutes {
 
         routes.get(
                 "/api/admin/actors",
-                protectedHandler(auth, false, (context, ignored) ->
-                        context.json(catalog.listActors(
-                                context.queryParam("q"),
-                                context.queryParam("status"),
-                                parsePage(context),
-                                parsePageSize(context, 20)
-                        )))
+                protectedHandler(auth, false, (context, ignored) -> {
+                    ActorFilter filter = parseActorFilter(context);
+                    context.json(catalog.listActors(
+                            filter,
+                            parsePage(context),
+                            parsePageSize(context, 20)
+                    ));
+                })
         );
         routes.get(
                 "/api/admin/actors/{id}",
@@ -264,13 +275,14 @@ public final class AdminRoutes {
 
         routes.get(
                 "/api/admin/characters",
-                protectedHandler(auth, false, (context, ignored) ->
-                        context.json(catalog.listCharacters(
-                                context.queryParam("q"),
-                                context.queryParam("status"),
-                                parsePage(context),
-                                parsePageSize(context, 20)
-                        )))
+                protectedHandler(auth, false, (context, ignored) -> {
+                    CharacterFilter filter = parseCharacterFilter(context);
+                    context.json(catalog.listCharacters(
+                            filter,
+                            parsePage(context),
+                            parsePageSize(context, 20)
+                    ));
+                })
         );
         routes.get(
                 "/api/admin/characters/{id}",
@@ -328,13 +340,14 @@ public final class AdminRoutes {
 
         routes.get(
                 "/api/admin/genres",
-                protectedHandler(auth, false, (context, ignored) ->
-                        context.json(catalog.listGenres(
-                                context.queryParam("q"),
-                                context.queryParam("status"),
-                                parsePage(context),
-                                parsePageSize(context, 50)
-                        )))
+                protectedHandler(auth, false, (context, ignored) -> {
+                    GenreFilter filter = parseGenreFilter(context);
+                    context.json(catalog.listGenres(
+                            filter,
+                            parsePage(context),
+                            parsePageSize(context, 50)
+                    ));
+                })
         );
         routes.post(
                 "/api/admin/genres",
@@ -403,10 +416,9 @@ public final class AdminRoutes {
         routes.get(
                 "/api/admin/logs",
                 protectedHandler(auth, false, (context, ignored) -> {
+                    LogFilter filter = parseLogFilter(context);
                     AdminPage<LogItem> logs = catalog.listLogs(
-                            context.queryParam("q"),
-                            context.queryParam("action"),
-                            context.queryParam("result"),
+                            filter,
                             parsePage(context),
                             parsePageSize(context, 20)
                     );
@@ -599,6 +611,88 @@ public final class AdminRoutes {
         );
     }
 
+    private static WorkFilter parseWorkFilter(Context context) {
+        Integer yearFrom = parseOptionalIntegerQuery(
+                context,
+                "yearFrom",
+                1800,
+                2200,
+                "起始年份筛选无效"
+        );
+        Integer yearTo = parseOptionalIntegerQuery(
+                context,
+                "yearTo",
+                1800,
+                2200,
+                "结束年份筛选无效"
+        );
+        if (yearFrom != null && yearTo != null && yearFrom > yearTo) {
+            throw AdminException.badRequest("年份范围无效");
+        }
+        return new WorkFilter(
+                context.queryParam("q"),
+                context.queryParam("mediaType"),
+                context.queryParam("status"),
+                parseBooleanQuery(
+                        context.queryParam("hasBackdrop"),
+                        "背景图筛选参数无效"
+                ),
+                parseOptionalPositiveLongQuery(context, "genreId", "题材筛选参数无效"),
+                parseOptionalPositiveLongQuery(context, "actorId", "演员筛选参数无效"),
+                context.queryParam("provider"),
+                yearFrom,
+                yearTo,
+                context.queryParam("asset"),
+                parseOptionalBooleanQuery(context, "featured", "轮播筛选参数无效"),
+                context.queryParam("sort")
+        );
+    }
+
+    private static ActorFilter parseActorFilter(Context context) {
+        return new ActorFilter(
+                context.queryParam("q"),
+                context.queryParam("status"),
+                context.queryParam("occupation"),
+                context.queryParam("countryRegion"),
+                context.queryParam("gender"),
+                parseOptionalBooleanQuery(context, "hasPhoto", "照片筛选参数无效"),
+                context.queryParam("sort")
+        );
+    }
+
+    private static CharacterFilter parseCharacterFilter(Context context) {
+        return new CharacterFilter(
+                context.queryParam("q"),
+                context.queryParam("status"),
+                parseOptionalPositiveLongQuery(context, "movieId", "作品筛选参数无效"),
+                parseOptionalPositiveLongQuery(context, "actorId", "演员筛选参数无效"),
+                parseOptionalBooleanQuery(context, "hasImage", "图片筛选参数无效"),
+                context.queryParam("sort")
+        );
+    }
+
+    private static GenreFilter parseGenreFilter(Context context) {
+        return new GenreFilter(
+                context.queryParam("q"),
+                context.queryParam("status"),
+                parseOptionalBooleanQuery(context, "hasMovies", "作品筛选参数无效"),
+                context.queryParam("sort")
+        );
+    }
+
+    private static LogFilter parseLogFilter(Context context) {
+        return new LogFilter(
+                context.queryParam("q"),
+                context.queryParam("action"),
+                context.queryParam("result"),
+                context.queryParam("operator"),
+                context.queryParam("entityType"),
+                context.queryParam("dateFrom"),
+                context.queryParam("dateTo"),
+                context.queryParam("sort")
+        );
+    }
+
     private static boolean parseBooleanQuery(String raw, String errorMessage) {
         if (raw == null || raw.isBlank()) {
             return false;
@@ -610,6 +704,86 @@ public final class AdminRoutes {
             return false;
         }
         throw AdminException.badRequest(errorMessage);
+    }
+
+    private static Boolean parseOptionalBooleanQuery(
+            Context context,
+            String name,
+            String errorMessage
+    ) {
+        String raw = context.queryParam(name);
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        if ("true".equalsIgnoreCase(raw.strip())) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(raw.strip())) {
+            return false;
+        }
+        throw AdminException.badRequest(errorMessage);
+    }
+
+    private static Long parseOptionalPositiveLongQuery(
+            Context context,
+            String name,
+            String errorMessage
+    ) {
+        String raw = context.queryParam(name);
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.strip();
+        if (trimmed.length() > 18) {
+            throw AdminException.badRequest(errorMessage);
+        }
+        for (int index = 0; index < trimmed.length(); index++) {
+            char character = trimmed.charAt(index);
+            if (character < '0' || character > '9') {
+                throw AdminException.badRequest(errorMessage);
+            }
+        }
+        try {
+            long value = Long.parseLong(trimmed);
+            if (value <= 0) {
+                throw AdminException.badRequest(errorMessage);
+            }
+            return value;
+        } catch (NumberFormatException exception) {
+            throw AdminException.badRequest(errorMessage);
+        }
+    }
+
+    private static Integer parseOptionalIntegerQuery(
+            Context context,
+            String name,
+            int minimum,
+            int maximum,
+            String errorMessage
+    ) {
+        String raw = context.queryParam(name);
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.strip();
+        if (trimmed.isEmpty() || trimmed.length() > 6) {
+            throw AdminException.badRequest(errorMessage);
+        }
+        for (int index = 0; index < trimmed.length(); index++) {
+            char character = trimmed.charAt(index);
+            if (character < '0' || character > '9') {
+                throw AdminException.badRequest(errorMessage);
+            }
+        }
+        try {
+            int value = Integer.parseInt(trimmed);
+            if (value < minimum || value > maximum) {
+                throw AdminException.badRequest(errorMessage);
+            }
+            return value;
+        } catch (NumberFormatException exception) {
+            throw AdminException.badRequest(errorMessage);
+        }
     }
 
     private static int parseIntegerQuery(

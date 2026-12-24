@@ -65,6 +65,10 @@ export default defineNuxtConfig({
           name: 'description',
           content: 'Idol Finder —— 快速查找和整理偶像资料。',
         },
+        {
+          name: 'referrer',
+          content: 'same-origin',
+        },
       ],
       link: [{ rel: 'icon', type: 'image/x-icon', href: '/favicon.ico' }],
     },

@@ -55,6 +55,18 @@ export interface AdminMeta {
   genres: AdminIdNameOption[]
 }
 
+export interface AdminFilterOptions {
+  actorOccupations: string[]
+  actorCountries: string[]
+  logOperators: string[]
+  logEntityTypes: string[]
+}
+
+export interface AdminFilterChip {
+  key: string
+  label: string
+}
+
 export interface AdminLogItem {
   id: number
   operatorUsername: string

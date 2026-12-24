@@ -1,16 +1,59 @@
 <script setup lang="ts">
-import type { AdminActorSummary, AdminPage } from '~/types/admin'
+import type {
+  AdminActorSummary,
+  AdminFilterChip,
+  AdminPage,
+} from '~/types/admin'
 import { adminErrorMessage, useAdminAuth } from '~/composables/useAdminAuth'
+import { useAdminFilterOptions } from '~/composables/useAdminFilterOptions'
 import { useAdminMeta } from '~/composables/useAdminMeta'
 import {
   adminActorPreviewPath,
   formatAdminDateTime,
+  ADMIN_GENDER_LABELS,
 } from '~/utils/admin'
 import { displayInitial, safeImageUrl } from '~/utils/media'
 
 interface PendingAction {
   kind: 'delete' | 'restore'
   item: AdminActorSummary
+}
+
+type StatusFilter = 'active' | 'deleted' | 'all'
+type GenderFilter = 'ALL' | 'MALE' | 'FEMALE' | 'NON_BINARY' | 'OTHER' | 'UNSPECIFIED'
+type PhotoFilter = 'ALL' | 'true' | 'false'
+type ActorSort =
+  | 'updated_desc'
+  | 'updated_asc'
+  | 'name_asc'
+  | 'name_desc'
+  | 'work_count_desc'
+  | 'work_count_asc'
+
+interface ActorFilterState {
+  q: string
+  status: StatusFilter
+  occupation: string
+  countryRegion: string
+  gender: GenderFilter
+  hasPhoto: PhotoFilter
+  sort: ActorSort
+}
+
+interface AppliedActorFilters extends ActorFilterState {
+  page: number
+}
+
+function createDefaultFilters(): ActorFilterState {
+  return {
+    q: '',
+    status: 'active',
+    occupation: 'ALL',
+    countryRegion: 'ALL',
+    gender: 'ALL',
+    hasPhoto: 'ALL',
+    sort: 'updated_desc',
+  }
 }
 
 const emit = defineEmits<{
@@ -20,12 +63,11 @@ const emit = defineEmits<{
 const toast = useToast()
 const { adminRequest } = useAdminAuth()
 const { meta, loadMeta } = useAdminMeta()
+const { filterOptions, loadFilterOptions } = useAdminFilterOptions()
 
-const query = ref('')
-const status = ref<'active' | 'deleted' | 'all'>('active')
-const applied = reactive({
-  q: '',
-  status: 'active' as 'active' | 'deleted' | 'all',
+const filters = reactive<ActorFilterState>(createDefaultFilters())
+const applied = reactive<AppliedActorFilters>({
+  ...createDefaultFilters(),
   page: 1,
 })
 const result = ref<AdminPage<AdminActorSummary>>({
@@ -41,13 +83,107 @@ const editorOpen = ref(false)
 const editingId = ref<number | null>(null)
 const pending = ref<PendingAction | null>(null)
 const actionLoading = ref(false)
-let searchTimer: ReturnType<typeof setTimeout> | undefined
+let filterTimer: ReturnType<typeof setTimeout> | undefined
+let requestToken = 0
 
-const statusOptions = [
+const statusOptions: { value: StatusFilter; label: string }[] = [
   { value: 'active', label: '正常' },
   { value: 'deleted', label: '已删除' },
   { value: 'all', label: '全部状态' },
 ]
+
+const occupationOptions = computed(() => [
+  { value: 'ALL', label: '全部职业' },
+  ...(filterOptions.value?.actorOccupations ?? []).map(value => ({
+    value,
+    label: `职业：${value}`,
+  })),
+])
+
+const countryOptions = computed(() => [
+  { value: 'ALL', label: '全部国家或地区' },
+  ...(filterOptions.value?.actorCountries ?? []).map(value => ({
+    value,
+    label: `地区：${value}`,
+  })),
+])
+
+const genderOptions: { value: GenderFilter; label: string }[] = [
+  { value: 'ALL', label: '全部性别' },
+  ...(['MALE', 'FEMALE', 'NON_BINARY', 'OTHER'] as const).map(value => ({
+    value,
+    label: ADMIN_GENDER_LABELS[value] ?? value,
+  })),
+  { value: 'UNSPECIFIED', label: '性别：未填写' },
+]
+
+const photoOptions: { value: PhotoFilter; label: string }[] = [
+  { value: 'ALL', label: '全部照片状态' },
+  { value: 'true', label: '照片：已上传' },
+  { value: 'false', label: '照片：未上传' },
+]
+
+const sortOptions: { value: ActorSort; label: string }[] = [
+  { value: 'updated_desc', label: '排序：最近更新' },
+  { value: 'updated_asc', label: '排序：最早更新' },
+  { value: 'name_asc', label: '排序：姓名 A→Z' },
+  { value: 'name_desc', label: '排序：姓名 Z→A' },
+  { value: 'work_count_desc', label: '排序：作品最多' },
+  { value: 'work_count_asc', label: '排序：作品最少' },
+]
+
+const GENDER_FILTER_LABELS: Record<GenderFilter, string> = {
+  ALL: '全部性别',
+  MALE: '男',
+  FEMALE: '女',
+  NON_BINARY: '非二元性别',
+  OTHER: '其他',
+  UNSPECIFIED: '未填写',
+}
+
+const activeChips = computed<AdminFilterChip[]>(() => {
+  const chips: AdminFilterChip[] = []
+  if (applied.q) {
+    chips.push({ key: 'q', label: `关键词：${applied.q}` })
+  }
+  if (applied.status !== 'active') {
+    chips.push({
+      key: 'status',
+      label: applied.status === 'deleted' ? '状态：已删除' : '状态：全部',
+    })
+  }
+  if (applied.occupation !== 'ALL') {
+    chips.push({ key: 'occupation', label: `职业：${applied.occupation}` })
+  }
+  if (applied.countryRegion !== 'ALL') {
+    chips.push({ key: 'countryRegion', label: `地区：${applied.countryRegion}` })
+  }
+  if (applied.gender !== 'ALL') {
+    chips.push({
+      key: 'gender',
+      label: `性别：${GENDER_FILTER_LABELS[applied.gender]}`,
+    })
+  }
+  if (applied.hasPhoto !== 'ALL') {
+    chips.push({
+      key: 'hasPhoto',
+      label: applied.hasPhoto === 'true' ? '照片：已上传' : '照片：未上传',
+    })
+  }
+  return chips
+})
+
+function snapshotFilters(): ActorFilterState {
+  return {
+    q: filters.q.trim(),
+    status: filters.status,
+    occupation: filters.occupation,
+    countryRegion: filters.countryRegion,
+    gender: filters.gender,
+    hasPhoto: filters.hasPhoto,
+    sort: filters.sort,
+  }
+}
 
 const actionOpen = computed({
   get: () => pending.value !== null,
@@ -68,6 +204,7 @@ const actionMessage = computed(() => {
 })
 
 async function loadActors() {
+  const token = ++requestToken
   loading.value = true
   error.value = ''
   try {
@@ -75,19 +212,80 @@ async function loadActors() {
       query: {
         q: applied.q || undefined,
         status: applied.status,
+        occupation: applied.occupation === 'ALL' ? undefined : applied.occupation,
+        countryRegion: applied.countryRegion === 'ALL' ? undefined : applied.countryRegion,
+        gender: applied.gender === 'ALL' ? undefined : applied.gender,
+        hasPhoto: applied.hasPhoto === 'ALL' ? undefined : applied.hasPhoto,
+        sort: applied.sort,
         page: applied.page,
         pageSize: 20,
       },
     })
-    result.value = data
-    if (data.totalPages > 0 && applied.page > data.totalPages) {
-      applied.page = data.totalPages
+    if (token !== requestToken) return
+    const lastPage = Math.max(1, data.totalPages)
+    if (applied.page > lastPage) {
+      applied.page = lastPage
+      await loadActors()
+      return
     }
+    result.value = data
   } catch (cause) {
+    if (token !== requestToken) return
     error.value = adminErrorMessage(cause)
   } finally {
-    loading.value = false
+    if (token === requestToken) loading.value = false
   }
+}
+
+function applyFiltersNow() {
+  if (filterTimer) {
+    clearTimeout(filterTimer)
+    filterTimer = undefined
+  }
+  Object.assign(applied, snapshotFilters(), { page: 1 })
+  void loadActors()
+}
+
+function scheduleFilters() {
+  if (filterTimer) clearTimeout(filterTimer)
+  filterTimer = setTimeout(applyFiltersNow, 240)
+}
+
+function changePage(page: number) {
+  if (page === applied.page) return
+  applied.page = page
+  void loadActors()
+}
+
+function removeFilter(key: string) {
+  switch (key) {
+    case 'q':
+      filters.q = ''
+      break
+    case 'status':
+      filters.status = 'active'
+      break
+    case 'occupation':
+      filters.occupation = 'ALL'
+      break
+    case 'countryRegion':
+      filters.countryRegion = 'ALL'
+      break
+    case 'gender':
+      filters.gender = 'ALL'
+      break
+    case 'hasPhoto':
+      filters.hasPhoto = 'ALL'
+      break
+    default:
+      return
+  }
+  applyFiltersNow()
+}
+
+function resetFilters() {
+  Object.assign(filters, createDefaultFilters())
+  applyFiltersNow()
 }
 
 function openCreate() {
@@ -109,7 +307,7 @@ function openEdit(item: AdminActorSummary) {
 }
 
 async function onSaved() {
-  await Promise.all([loadActors(), loadMeta(true)])
+  await Promise.all([loadActors(), loadMeta(true), loadFilterOptions(true)])
   emit('changed')
 }
 
@@ -126,7 +324,7 @@ async function confirmAction() {
       toast.add({ title: '演员已恢复', color: 'success' })
     }
     pending.value = null
-    await Promise.all([loadActors(), loadMeta(true)])
+    await Promise.all([loadActors(), loadMeta(true), loadFilterOptions(true)])
     emit('changed')
   } catch (cause) {
     toast.add({
@@ -139,31 +337,18 @@ async function confirmAction() {
   }
 }
 
-watch(query, (value) => {
-  if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
-    applied.q = value.trim()
-    applied.page = 1
-  }, 280)
-})
-
-watch(status, (value) => {
-  applied.status = value
-  applied.page = 1
-})
-
-watch(
-  () => [applied.q, applied.status, applied.page],
-  () => void loadActors(),
-  { immediate: true },
-)
+watch(filters, scheduleFilters, { deep: true, flush: 'sync' })
 
 onMounted(() => {
   void loadMeta(true)
+  void loadFilterOptions(true)
 })
 
+void applyFiltersNow()
+
 onBeforeUnmount(() => {
-  if (searchTimer) clearTimeout(searchTimer)
+  if (filterTimer) clearTimeout(filterTimer)
+  requestToken++
 })
 </script>
 
@@ -190,40 +375,100 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div class="admin-toolbar">
-      <UInput
-        v-model="query"
-        icon="i-mdi-magnify"
-        placeholder="搜索姓名、外文名或职业"
-        size="lg"
-        class="admin-toolbar__search"
-        aria-label="搜索演员与明星"
-      />
-      <div class="admin-toolbar__filters">
+    <div class="admin-filters">
+      <div class="admin-filters__row">
+        <UInput
+          v-model="filters.q"
+          icon="i-mdi-magnify"
+          placeholder="搜索姓名、外文名、别名或职业"
+          size="lg"
+          class="admin-filters__search"
+          aria-label="搜索演员与明星"
+        />
         <USelect
-          v-model="status"
+          v-model="filters.status"
           :items="statusOptions"
           value-key="value"
           label-key="label"
           size="lg"
-          class="min-w-32"
+          class="admin-filters__compact"
           aria-label="演员状态筛选"
+        />
+        <USelect
+          v-model="filters.sort"
+          :items="sortOptions"
+          value-key="value"
+          label-key="label"
+          size="lg"
+          class="admin-filters__sort"
+          aria-label="演员排序"
+        />
+      </div>
+
+      <div class="admin-filters__grid">
+        <USelect
+          v-model="filters.occupation"
+          :items="occupationOptions"
+          value-key="value"
+          label-key="label"
+          size="lg"
+          class="admin-filters__control"
+          aria-label="演员职业筛选"
+        />
+        <USelect
+          v-model="filters.countryRegion"
+          :items="countryOptions"
+          value-key="value"
+          label-key="label"
+          size="lg"
+          class="admin-filters__control"
+          aria-label="演员国家或地区筛选"
+        />
+        <USelect
+          v-model="filters.gender"
+          :items="genderOptions"
+          value-key="value"
+          label-key="label"
+          size="lg"
+          class="admin-filters__control"
+          aria-label="演员性别筛选"
+        />
+        <USelect
+          v-model="filters.hasPhoto"
+          :items="photoOptions"
+          value-key="value"
+          label-key="label"
+          size="lg"
+          class="admin-filters__control"
+          aria-label="演员照片筛选"
         />
       </div>
     </div>
+
+    <AdminFilterSummary
+      :total="result.total"
+      :chips="activeChips"
+      :loading="loading"
+      @remove="removeFilter"
+      @clear="resetFilters"
+    />
 
     <p v-if="error" class="admin-feedback" role="alert">
       {{ error }}
     </p>
 
-    <div class="admin-table-card">
-      <div v-if="loading" class="admin-skeleton">
+    <div class="admin-table-card" :aria-busy="loading">
+      <div v-if="loading && !result.items.length" class="admin-skeleton">
         正在加载演员数据…
       </div>
       <div v-else-if="!result.items.length" class="admin-empty-state">
-        没有找到符合条件的演员
+        {{ error ? '加载失败，请稍后重试' : '没有找到符合条件的演员' }}
       </div>
-      <div v-else class="admin-table-scroll">
+      <div
+        v-else
+        class="admin-table-scroll"
+        :class="{ 'is-reloading': loading }"
+      >
         <table class="admin-table">
           <thead>
             <tr>
@@ -340,7 +585,7 @@ onBeforeUnmount(() => {
       :page="result.page"
       :page-size="result.pageSize"
       :total="result.total"
-      @change="applied.page = $event"
+      @change="changePage"
     />
 
     <AdminActorEditor

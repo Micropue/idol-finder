@@ -17,6 +17,7 @@ interface AdminRequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
   query?: Record<string, unknown>
   body?: unknown
+  timeout?: number
 }
 
 interface FetchFailure {
@@ -38,6 +39,12 @@ export function useAdminAuth() {
     csrfToken.value = ''
   }
 
+  function applySession(session: AdminAuthSession) {
+    user.value = session.user
+    csrfToken.value = session.csrfToken
+    initialized.value = true
+  }
+
   async function adminRequest<T>(
     url: string,
     options: AdminRequestOptions = {},
@@ -56,6 +63,7 @@ export function useAdminAuth() {
         body: options.body as Record<string, unknown> | undefined,
         headers,
         credentials: 'include',
+        timeout: options.timeout,
       })
     } catch (error) {
       const failure = error as FetchFailure
@@ -74,8 +82,7 @@ export function useAdminAuth() {
     checking.value = true
     try {
       const session = await adminRequest<AdminAuthSession>('/api/admin/auth/session')
-      user.value = session.user
-      csrfToken.value = session.csrfToken
+      applySession(session)
     } catch {
       clearAuth()
     } finally {
@@ -85,13 +92,27 @@ export function useAdminAuth() {
   }
 
   async function login(username: string, password: string) {
-    const session = await adminRequest<AdminAuthSession>('/api/admin/auth/login', {
-      method: 'POST',
-      body: { username, password },
-    })
-    user.value = session.user
-    csrfToken.value = session.csrfToken
-    initialized.value = true
+    try {
+      const session = await adminRequest<AdminAuthSession>('/api/admin/auth/login', {
+        method: 'POST',
+        body: { username, password },
+        timeout: 20_000,
+      })
+      applySession(session)
+    } catch (error) {
+      const status = error instanceof AdminRequestError ? error.status : 500
+      const isDefinitiveClientFailure = status >= 400 && status < 500 && status !== 408
+      if (isDefinitiveClientFailure) throw error
+
+      try {
+        const session = await adminRequest<AdminAuthSession>('/api/admin/auth/session', {
+          timeout: 8_000,
+        })
+        applySession(session)
+      } catch {
+        throw error
+      }
+    }
   }
 
   async function logout() {

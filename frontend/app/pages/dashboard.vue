@@ -87,21 +87,46 @@ async function loadOverview() {
 async function handleLogin(credentials: { username: string; password: string }) {
   if (loginLoading.value) return
   loginError.value = ''
+  overviewError.value = ''
   loginLoading.value = true
+
   try {
     await login(credentials.username, credentials.password)
-    const requestedSection = adminSectionKey(route.query.section)
+  } catch (cause) {
+    loginError.value = adminErrorMessage(cause)
+    loginLoading.value = false
+    return
+  }
+
+  loginLoading.value = false
+  const requestedSection = adminSectionKey(route.query.section)
+
+  try {
     await router.replace({
       query: route.query.section ? { section: requestedSection } : { section: 'overview' },
     })
+  } catch (cause) {
+    toast.add({
+      title: '已登录，但页面跳转失败',
+      description: adminErrorMessage(cause),
+      color: 'warning',
+    })
+    return
+  }
+
+  try {
     await Promise.all([
       loadMeta(true),
       requestedSection === 'overview' ? loadOverview() : Promise.resolve(),
     ])
   } catch (cause) {
-    loginError.value = adminErrorMessage(cause)
-  } finally {
-    loginLoading.value = false
+    const message = adminErrorMessage(cause)
+    if (requestedSection === 'overview') overviewError.value = message
+    toast.add({
+      title: '已登录，部分数据加载失败',
+      description: message,
+      color: 'warning',
+    })
   }
 }
 

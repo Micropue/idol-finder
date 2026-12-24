@@ -9,10 +9,7 @@ public interface AdminCatalog {
     AdminOverview overview();
 
     AdminPage<WorkSummary> listWorks(
-            String query,
-            String mediaType,
-            String status,
-            boolean hasBackdrop,
+            WorkFilter filter,
             int page,
             int pageSize
     );
@@ -28,8 +25,7 @@ public interface AdminCatalog {
     boolean restoreWork(AdminUser operator, String ipAddress, long id);
 
     AdminPage<ActorSummary> listActors(
-            String query,
-            String status,
+            ActorFilter filter,
             int page,
             int pageSize
     );
@@ -45,8 +41,7 @@ public interface AdminCatalog {
     boolean restoreActor(AdminUser operator, String ipAddress, long id);
 
     AdminPage<CharacterSummary> listCharacters(
-            String query,
-            String status,
+            CharacterFilter filter,
             int page,
             int pageSize
     );
@@ -67,8 +62,7 @@ public interface AdminCatalog {
     boolean restoreCharacter(AdminUser operator, String ipAddress, long id);
 
     AdminPage<Genre> listGenres(
-            String query,
-            String status,
+            GenreFilter filter,
             int page,
             int pageSize
     );
@@ -90,12 +84,12 @@ public interface AdminCatalog {
     );
 
     AdminPage<LogItem> listLogs(
-            String query,
-            String action,
-            String result,
+            LogFilter filter,
             int page,
             int pageSize
     );
+
+    FilterOptions filterOptions();
 
     record AdminMeta(
             List<String> mediaTypes,
@@ -136,6 +130,71 @@ public interface AdminCatalog {
             int pageSize,
             long total,
             int totalPages
+    ) {
+    }
+
+    record WorkFilter(
+            String query,
+            String mediaType,
+            String status,
+            boolean hasBackdrop,
+            Long genreId,
+            Long actorId,
+            String provider,
+            Integer yearFrom,
+            Integer yearTo,
+            String asset,
+            Boolean featured,
+            String sort
+    ) {
+    }
+
+    record ActorFilter(
+            String query,
+            String status,
+            String occupation,
+            String countryRegion,
+            String gender,
+            Boolean hasPhoto,
+            String sort
+    ) {
+    }
+
+    record CharacterFilter(
+            String query,
+            String status,
+            Long movieId,
+            Long actorId,
+            Boolean hasImage,
+            String sort
+    ) {
+    }
+
+    record GenreFilter(
+            String query,
+            String status,
+            Boolean hasMovies,
+            String sort
+    ) {
+    }
+
+    record LogFilter(
+            String query,
+            String action,
+            String result,
+            String operator,
+            String entityType,
+            String dateFrom,
+            String dateTo,
+            String sort
+    ) {
+    }
+
+    record FilterOptions(
+            List<String> actorOccupations,
+            List<String> actorCountries,
+            List<String> logOperators,
+            List<String> logEntityTypes
     ) {
     }
 

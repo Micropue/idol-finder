@@ -156,7 +156,8 @@ export function safeImageUrl(value?: string | null): string {
     const isTmdbImage = host === 'image.tmdb.org' || host === 'media.themoviedb.org';
     const isAppleImage = host === 'mzstatic.com' || host.endsWith('.mzstatic.com');
     const isWikimediaImage = host === 'upload.wikimedia.org';
-    return isTmdbImage || isAppleImage || isWikimediaImage ? url.href : '';
+    const isBaiduImage = host === 'bkimg.cdn.bcebos.com';
+    return isTmdbImage || isAppleImage || isWikimediaImage || isBaiduImage ? url.href : '';
   } catch {
     return '';
   }
