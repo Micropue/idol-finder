@@ -124,9 +124,88 @@ export function formatGender(gender?: string | null): string {
   }
 }
 
-export function safeExternalUrl(value?: string | null): string {
+const UNSAFE_URL_CHARACTERS = /[\u0000-\u0020\u007f-\u009f\\\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+
+function isPrivateOrReservedIpv4(host: string): boolean {
+  const parts = host.split('.');
+  if (parts.length !== 4) return true;
+  const octets = parts.map(part => {
+    if (!/^\d{1,3}$/.test(part) || (part.length > 1 && part.startsWith('0'))) {
+      return -1;
+    }
+    const value = Number(part);
+    return value >= 0 && value <= 255 ? value : -1;
+  });
+  if (octets.some(value => value < 0)) return true;
+
+  const [first = -1, second = -1, third = -1] = octets;
+  if (first === 0 || first === 10 || first === 127) return true;
+  if (first === 100 && second >= 64 && second <= 127) return true;
+  if (first === 169 && second === 254) return true;
+  if (first === 172 && second >= 16 && second <= 31) return true;
+  if (first === 192 && second === 168) return true;
+  if (first === 192 && second === 0 && (third === 0 || third === 2)) return true;
+  if (first === 198 && (second === 18 || second === 19)) return true;
+  if (first === 198 && second === 51 && third === 100) return true;
+  if (first === 203 && second === 0 && third === 113) return true;
+  return first >= 224;
+}
+
+function isPublicIpv6(host: string): boolean {
+  const literal = host.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!literal || literal.includes('.') || !/^[0-9a-f:]+$/.test(literal)) return false;
+
+  const groups = literal.split(':');
+  const first = Number.parseInt(groups[0] ?? '', 16);
+  if (!Number.isFinite(first) || (first & 0xe000) !== 0x2000) return false;
+
+  const second = Number.parseInt(groups[1] ?? '', 16);
+  if (first === 0x2001 && second === 0x0db8) return false;
+  return true;
+}
+
+function isPublicHostname(hostname: string): boolean {
+  if (!hostname || hostname.length > 253) return false;
+
+  if (hostname.startsWith('[') || hostname.endsWith(']')) {
+    return hostname.startsWith('[')
+      && hostname.endsWith(']')
+      && isPublicIpv6(hostname);
+  }
+
+  if (/^[0-9.]+$/.test(hostname)) {
+    return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)
+      && !isPrivateOrReservedIpv4(hostname);
+  }
+
+  if (!hostname.includes('.') || hostname.includes(':') || hostname.includes('%')) {
+    return false;
+  }
+  if (
+    hostname === 'localhost'
+    || hostname.endsWith('.localhost')
+    || hostname.endsWith('.local')
+    || hostname.endsWith('.internal')
+    || hostname.endsWith('.home.arpa')
+  ) return false;
+
+  const labels = hostname.split('.');
+  if (labels.some(label => (
+    !label
+    || label.length > 63
+    || !/^[a-z0-9-]+$/.test(label)
+    || label.startsWith('-')
+    || label.endsWith('-')
+  ))) return false;
+
+  return !/^\d+$/.test(labels[labels.length - 1] ?? '');
+}
+
+function parsePublicHttpsUrl(value?: string | null): URL | null {
   const trimmed = value?.trim();
-  if (!trimmed || trimmed.length > 2048) return '';
+  if (!trimmed || trimmed.length > 2048 || UNSAFE_URL_CHARACTERS.test(trimmed)) {
+    return null;
+  }
   try {
     const url = new URL(trimmed);
     if (
@@ -134,40 +213,27 @@ export function safeExternalUrl(value?: string | null): string {
       || url.username
       || url.password
       || (url.port && url.port !== '443')
-    ) return '';
-    return url.href;
+    ) return null;
+    const hostname = url.hostname.toLowerCase().replace(/\.+$/, '');
+    return isPublicHostname(hostname) ? url : null;
   } catch {
-    return '';
+    return null;
   }
 }
 
+export function safeExternalUrl(value?: string | null): string {
+  return parsePublicHttpsUrl(value)?.href ?? '';
+}
+
 export function safeImageUrl(value?: string | null): string {
-  const trimmed = value?.trim();
-  if (!trimmed || trimmed.length > 2048) return '';
-  try {
-    const url = new URL(trimmed);
-    if (
-      url.protocol !== 'https:'
-      || url.username
-      || url.password
-      || (url.port && url.port !== '443')
-    ) return '';
-    const host = url.hostname.toLowerCase();
-    const isTmdbImage = host === 'image.tmdb.org' || host === 'media.themoviedb.org';
-    const isAppleImage = host === 'mzstatic.com' || host.endsWith('.mzstatic.com');
-    const isWikimediaImage = host === 'upload.wikimedia.org';
-    const isBaiduImage = host === 'bkimg.cdn.bcebos.com';
-    return isTmdbImage || isAppleImage || isWikimediaImage || isBaiduImage ? url.href : '';
-  } catch {
-    return '';
-  }
+  return parsePublicHttpsUrl(value)?.href ?? '';
 }
 
 export function imagePlaceholderUrl(value?: string | null): string {
   const safeUrl = safeImageUrl(value);
   if (!safeUrl) return '';
   const match = safeUrl.match(
-    /^https:\/\/(?:image|media)\.themoviedb\.org\/t\/p\/[^/]+\/(.+)$/,
+    /^https:\/\/(?:image\.tmdb\.org|media\.themoviedb\.org)\/t\/p\/[^/]+\/(.+)$/,
   );
   return match ? `https://image.tmdb.org/t/p/w92/${match[1]}` : '';
 }

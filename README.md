@@ -160,7 +160,7 @@ cd frontend && npm run typecheck && npm run build
 │   ├── app/components/Admin*.vue   # Nuxt UI 后台工作台与管理面板
 │   ├── app/composables/            # 防抖搜索、后台会话与 API 地址解析
 │   ├── app/pages/                  # 首页、作品详情、明星详情与 /dashboard
-│   ├── app/utils/                  # 图片/外链白名单与展示格式化
+│   ├── app/utils/                  # 图片/外链安全校验与展示格式化
 │   └── nuxt.config.ts
 ├── compose.yaml
 ├── scripts/

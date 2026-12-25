@@ -11,8 +11,13 @@ import com.idolfinder.admin.AdminCatalog.WorkInput;
 import com.idolfinder.catalog.ViewingSource;
 import com.idolfinder.catalog.WatchProviderCatalog;
 
+import java.net.IDN;
+import java.net.Inet4Address;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.UnknownHostException;
 import java.text.Normalizer;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
@@ -464,17 +469,18 @@ final class AdminInputValidator {
         }
         try {
             URI parsed = new URI(trimmed);
-            String host = parsed.getHost() == null
-                    ? ""
-                    : parsed.getHost().toLowerCase(Locale.ROOT);
             if (!"https".equalsIgnoreCase(parsed.getScheme())
                     || parsed.isOpaque()
-                    || parsed.getRawUserInfo() != null
-                    || host.isEmpty()
-                    || isLocalHost(host)
-                    || (parsed.getPort() != -1 && parsed.getPort() != 443)) {
+                    || parsed.getRawUserInfo() != null) {
                 throw AdminException.badRequest(label + "必须为安全的 HTTPS 地址");
             }
+            Authority authority = parseAuthority(parsed);
+            if (authority.host().isEmpty()
+                    || !isPublicHost(authority.host())
+                    || (authority.port() != -1 && authority.port() != 443)) {
+                throw AdminException.badRequest(label + "必须为安全的 HTTPS 地址");
+            }
+            String host = authority.host();
             String rawPath = parsed.getRawPath();
             StringBuilder canonical = new StringBuilder("https://").append(host);
             canonical.append(rawPath == null || rawPath.isEmpty() ? "/" : rawPath);
@@ -494,13 +500,180 @@ final class AdminInputValidator {
         }
     }
 
-    private static boolean isLocalHost(String host) {
-        return "localhost".equals(host)
+    private record Authority(String host, int port) {
+    }
+
+    private static Authority parseAuthority(URI parsed) {
+        String host = parsed.getHost();
+        if (host != null) {
+            return new Authority(host.toLowerCase(Locale.ROOT), parsed.getPort());
+        }
+        String rawAuthority = parsed.getRawAuthority();
+        if (rawAuthority == null || rawAuthority.isBlank()
+                || rawAuthority.indexOf('@') >= 0
+                || rawAuthority.startsWith("[")) {
+            return new Authority("", -1);
+        }
+        int colon = rawAuthority.lastIndexOf(':');
+        String rawHost = colon >= 0 ? rawAuthority.substring(0, colon) : rawAuthority;
+        String rawPort = colon >= 0 ? rawAuthority.substring(colon + 1) : "";
+        if (rawHost.isEmpty() || rawHost.indexOf(':') >= 0) {
+            return new Authority("", -1);
+        }
+        if (colon >= 0 && !"443".equals(rawPort)) {
+            return new Authority("", -1);
+        }
+        try {
+            return new Authority(
+                    IDN.toASCII(rawHost).toLowerCase(Locale.ROOT),
+                    colon >= 0 ? 443 : -1
+            );
+        } catch (IllegalArgumentException exception) {
+            return new Authority("", -1);
+        }
+    }
+
+    private static boolean isPublicHost(String rawHost) {
+        String host = rawHost.toLowerCase(Locale.ROOT);
+        while (host.endsWith(".")) {
+            host = host.substring(0, host.length() - 1);
+        }
+        if (host.isEmpty() || host.length() > 253) {
+            return false;
+        }
+        if (host.startsWith("[") || host.endsWith("]")) {
+            if (!host.startsWith("[") || !host.endsWith("]")) {
+                return false;
+            }
+            return isPublicIpv6Literal(host.substring(1, host.length() - 1));
+        }
+        if (host.indexOf(':') >= 0) {
+            return false;
+        }
+        if (host.chars().allMatch(character ->
+                (character >= '0' && character <= '9') || character == '.')) {
+            return isPublicIpv4Literal(host);
+        }
+        if (host.indexOf('.') < 0
+                || "localhost".equals(host)
                 || host.endsWith(".localhost")
                 || host.endsWith(".local")
-                || "127.0.0.1".equals(host)
-                || "0.0.0.0".equals(host)
-                || "::1".equals(host);
+                || host.endsWith(".internal")
+                || host.endsWith(".home.arpa")) {
+            return false;
+        }
+        String[] labels = host.split("\\.", -1);
+        for (String label : labels) {
+            if (label.isEmpty() || label.length() > 63
+                    || label.startsWith("-") || label.endsWith("-")) {
+                return false;
+            }
+            for (int index = 0; index < label.length(); index++) {
+                char character = label.charAt(index);
+                if (!((character >= 'a' && character <= 'z')
+                        || (character >= '0' && character <= '9')
+                        || character == '-')) {
+                    return false;
+                }
+            }
+        }
+        String topLevelDomain = labels[labels.length - 1];
+        return topLevelDomain.chars().anyMatch(character ->
+                character < '0' || character > '9');
+    }
+
+    private static boolean isPublicIpv4Literal(String host) {
+        String[] parts = host.split("\\.", -1);
+        if (parts.length != 4) {
+            return false;
+        }
+        int[] octets = new int[4];
+        for (int index = 0; index < parts.length; index++) {
+            String part = parts[index];
+            if (part.isEmpty() || part.length() > 3
+                    || (part.length() > 1 && part.charAt(0) == '0')) {
+                return false;
+            }
+            for (int digitIndex = 0; digitIndex < part.length(); digitIndex++) {
+                char digit = part.charAt(digitIndex);
+                if (digit < '0' || digit > '9') {
+                    return false;
+                }
+            }
+            octets[index] = Integer.parseInt(part);
+            if (octets[index] > 255) {
+                return false;
+            }
+        }
+        int first = octets[0];
+        int second = octets[1];
+        int third = octets[2];
+        if (first == 0 || first == 10 || first == 127) {
+            return false;
+        }
+        if (first == 100 && second >= 64 && second <= 127) {
+            return false;
+        }
+        if (first == 169 && second == 254) {
+            return false;
+        }
+        if (first == 172 && second >= 16 && second <= 31) {
+            return false;
+        }
+        if (first == 192 && second == 168) {
+            return false;
+        }
+        if (first == 192 && second == 0 && (third == 0 || third == 2)) {
+            return false;
+        }
+        if (first == 198 && (second == 18 || second == 19)) {
+            return false;
+        }
+        if (first == 198 && second == 51 && third == 100) {
+            return false;
+        }
+        if (first == 203 && second == 0 && third == 113) {
+            return false;
+        }
+        return first < 224;
+    }
+
+    private static boolean isPublicIpv6Literal(String literal) {
+        if (literal.isEmpty() || literal.indexOf(':') < 0) {
+            return false;
+        }
+        for (int index = 0; index < literal.length(); index++) {
+            char character = literal.charAt(index);
+            boolean allowed = (character >= '0' && character <= '9')
+                    || (character >= 'a' && character <= 'f')
+                    || character == ':' || character == '.';
+            if (!allowed) {
+                return false;
+            }
+        }
+        try {
+            InetAddress address = InetAddress.getByName(literal);
+            if (address instanceof Inet4Address) {
+                return isPublicIpv4Literal(address.getHostAddress());
+            }
+            byte[] bytes = address.getAddress();
+            if (!(address instanceof Inet6Address) || bytes.length != 16) {
+                return false;
+            }
+            int first = bytes[0] & 0xff;
+            if ((first & 0xe0) != 0x20) {
+                return false;
+            }
+            if (first == 0x20
+                    && (bytes[1] & 0xff) == 0x01
+                    && (bytes[2] & 0xff) == 0x0d
+                    && (bytes[3] & 0xff) == 0xb8) {
+                return false;
+            }
+            return true;
+        } catch (UnknownHostException exception) {
+            return false;
+        }
     }
 
     private static String optionalDate(String value, String label, boolean notFuture) {
